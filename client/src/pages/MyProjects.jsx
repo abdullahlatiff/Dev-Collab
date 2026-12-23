@@ -51,10 +51,14 @@ export default function MyProjects() {
     if (tab === 'trash')
       return (
         <div className="d-flex gap-2 align-items-center">
-          <span className="small text-muted me-auto">Deleted {timeAgo(p.deletedAt)}</span>
-          <button type="button" className="btn btn-soft btn-sm" onClick={() => restore(p._id)}>
-            Restore
-          </button>
+          <span className="small text-muted me-auto">
+            {p.removedByAdmin ? 'Removed by an admin' : 'Deleted'} {timeAgo(p.deletedAt)}
+          </span>
+          {!p.removedByAdmin && (
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => restore(p._id)}>
+              Restore
+            </button>
+          )}
           <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => setPurge(p)}>
             Delete forever
           </button>

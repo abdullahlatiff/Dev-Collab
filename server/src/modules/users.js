@@ -104,6 +104,22 @@ router.delete('/me/avatar', requireAuth, async (req, res) => {
   res.json({ user: { ...req.user.toJSON(), completeness: req.user.completeness() } });
 });
 
+router.post('/me/cover', requireAuth, imageUpload.single('cover'), async (req, res) => {
+  if (!req.file) throw badRequest('Choose an image');
+  const saved = await saveToGrid('images', req.file, { owner: String(req.user._id), use: 'profile-cover' });
+  await removeFromGrid('images', req.user.cover);
+  req.user.cover = saved.fileId;
+  await req.user.save();
+  res.json({ user: { ...req.user.toJSON(), completeness: req.user.completeness() } });
+});
+
+router.delete('/me/cover', requireAuth, async (req, res) => {
+  await removeFromGrid('images', req.user.cover);
+  req.user.cover = null;
+  await req.user.save();
+  res.json({ user: { ...req.user.toJSON(), completeness: req.user.completeness() } });
+});
+
 router.get('/:username', optionalAuth, async (req, res) => {
   const user = await User.findOne({ username: req.params.username.toLowerCase(), isBanned: false });
   if (!user) throw notFound('User');

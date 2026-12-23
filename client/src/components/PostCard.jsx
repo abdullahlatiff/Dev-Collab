@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Dropdown } from 'react-bootstrap';
-import api, { imageUrl } from '../lib/api';
+import api, { imageUrl, postFileUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { timeAgo, money } from '../lib/format';
 import { Avatar, Cover, StatusBadge, ConfirmModal } from './ui';
+import Img from './Img';
 import ReportModal from './ReportModal';
+import ImageViewer from './ImageViewer';
+import { FileLinks } from './Attachments';
 
 // turn #tags and links in post text into clickable bits, everything else stays plain text
 function RichText({ text }) {
@@ -37,6 +40,7 @@ function Comments({ post, onCount }) {
   const toast = useToast();
   const [items, setItems] = useState(null);
   const [text, setText] = useState('');
+  const [reporting, setReporting] = useState(null); // id of the comment being reported
 
   useEffect(() => {
     api
@@ -87,9 +91,15 @@ function Comments({ post, onCount }) {
                 Delete
               </button>
             )}
+            {user && user._id !== c.author?._id && (
+              <button type="button" className="btn btn-link btn-sm text-muted p-0 ms-2" onClick={() => setReporting(c._id)}>
+                Report
+              </button>
+            )}
           </div>
         </div>
       ))}
+      <ReportModal show={!!reporting} onHide={() => setReporting(null)} targetType="comment" targetId={reporting} />
       {user && (
         <form className="d-flex gap-2" onSubmit={add}>
           <Avatar user={user} size={30} />
@@ -103,16 +113,19 @@ function Comments({ post, onCount }) {
   );
 }
 
-export default function PostCard({ post: initial, onDeleted, openComments = false }) {
+// the page owns the post: onChange(id, (post) => newPost) updates it there
+export default function PostCard({ post, onChange, onDeleted, openComments = false }) {
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-  const [post, setPost] = useState(initial);
+  const setPost = (change) => onChange(post._id, change);
+  const [popped, setPopped] = useState(null); // the button that was just switched on
   const [showComments, setShowComments] = useState(openComments);
   const [editing, setEditing] = useState(false);
-  const [editText, setEditText] = useState(initial.text);
+  const [editText, setEditText] = useState(post.text);
   const [confirm, setConfirm] = useState(false);
   const [report, setReport] = useState(false);
+  const [viewing, setViewing] = useState(null);
   const mine = user && post.author?._id === user._id;
 
   const needLogin = () => {
@@ -123,6 +136,7 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
   const toggleLike = async () => {
     if (!user) return needLogin();
     const liked = !post.likedByMe;
+    setPopped(liked ? 'like' : null);
     setPost((p) => ({ ...p, likedByMe: liked, likesCount: p.likesCount + (liked ? 1 : -1) })); // optimistic
     try {
       const { data } = liked ? await api.post(`/feed/posts/${post._id}/like`) : await api.delete(`/feed/posts/${post._id}/like`);
@@ -136,6 +150,7 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
   const toggleSave = async () => {
     if (!user) return needLogin();
     const saved = !post.bookmarkedByMe;
+    setPopped(saved ? 'save' : null);
     setPost((p) => ({ ...p, bookmarkedByMe: saved }));
     try {
       if (saved) await api.post(`/feed/posts/${post._id}/bookmark`);
@@ -160,7 +175,7 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
   const saveEdit = async () => {
     try {
       const { data } = await api.patch(`/feed/posts/${post._id}`, { text: editText });
-      setPost(data.post);
+      setPost(() => data.post);
       setEditing(false);
     } catch (e) {
       toast(e.message, 'error');
@@ -178,7 +193,7 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
     setConfirm(false);
   };
 
-  const imgs = post.images || [];
+  const imgs = (post.images || []).map((id, i) => ({ src: imageUrl(id), alt: `Image ${i + 1} from ${post.author?.name}'s post` }));
   return (
     <article className="dc-card p-3 p-md-4">
       <header className="d-flex align-items-center gap-2 mb-2">
@@ -227,13 +242,15 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
 
       {imgs.length > 0 && (
         <div className={`post-images n${Math.min(imgs.length, 4)} mb-2`}>
-          {imgs.map((id, i) => (
-            <a key={id} href={imageUrl(id)} target="_blank" rel="noopener noreferrer" style={imgs.length === 3 && i === 0 ? { gridRow: 'span 2' } : undefined}>
-              <img src={imageUrl(id)} alt={`Image ${i + 1} from ${post.author?.name}'s post`} loading="lazy" />
-            </a>
+          {imgs.map((img, i) => (
+            <button key={img.src} type="button" className="img-open" onClick={() => setViewing(i)} style={imgs.length === 3 && i === 0 ? { gridRow: 'span 2' } : undefined}>
+              <Img src={img.src} alt={img.alt} />
+            </button>
           ))}
         </div>
       )}
+      <ImageViewer images={imgs} start={viewing} onHide={() => setViewing(null)} />
+      <FileLinks files={post.files} href={(f) => postFileUrl(post._id, f.fileId)} />
 
       {post.project && (
         <Link to={`/projects/${post.project._id}`} className="d-flex gap-3 align-items-center p-2 rounded-3 border mb-2 text-reset" style={{ background: 'var(--dc-surface-2)' }}>
@@ -253,7 +270,7 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
 
       <footer className="d-flex align-items-center gap-1 mt-1">
         <button type="button" className={`post-action ${post.likedByMe ? 'liked' : ''}`} onClick={toggleLike} aria-pressed={post.likedByMe} aria-label={`Like, ${post.likesCount} likes`}>
-          <i className={`bi ${post.likedByMe ? 'bi-heart-fill' : 'bi-heart'}`} aria-hidden="true" /> {post.likesCount}
+          <i className={`bi ${post.likedByMe ? 'bi-heart-fill' : 'bi-heart'} ${popped === 'like' ? 'pop' : ''}`} aria-hidden="true" /> {post.likesCount}
         </button>
         <button type="button" className="post-action" onClick={() => setShowComments((s) => !s)} aria-expanded={showComments} aria-label={`Comments, ${post.commentsCount}`}>
           <i className="bi bi-chat" aria-hidden="true" /> {post.commentsCount}
@@ -262,7 +279,7 @@ export default function PostCard({ post: initial, onDeleted, openComments = fals
           <i className="bi bi-link-45deg" aria-hidden="true" /> Share
         </button>
         <button type="button" className={`post-action ms-auto ${post.bookmarkedByMe ? 'saved' : ''}`} onClick={toggleSave} aria-pressed={post.bookmarkedByMe} aria-label="Bookmark">
-          <i className={`bi ${post.bookmarkedByMe ? 'bi-bookmark-fill' : 'bi-bookmark'}`} aria-hidden="true" />
+          <i className={`bi ${post.bookmarkedByMe ? 'bi-bookmark-fill' : 'bi-bookmark'} ${popped === 'save' ? 'pop' : ''}`} aria-hidden="true" />
         </button>
       </footer>
 

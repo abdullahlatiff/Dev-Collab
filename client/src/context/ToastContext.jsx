@@ -23,7 +23,7 @@ export function ToastProvider({ children }) {
       {children}
       <ToastContainer position="bottom-center" className="p-3 toast-container" aria-live="polite">
         {toasts.map((t) => (
-          <Toast key={t.id} onClose={() => remove(t.id)} delay={t.delay} autohide className="dc-glass">
+          <Toast key={t.id} onClose={() => remove(t.id)} delay={t.delay} autohide>
             <Toast.Body className="d-flex align-items-center gap-2">
               <i className={`bi ${ICON[t.type] || ICON.info}`} aria-hidden="true" />
               <span className="flex-grow-1">{t.message}</span>

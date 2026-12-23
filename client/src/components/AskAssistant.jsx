@@ -46,8 +46,9 @@ export default function AskAssistant() {
 
   return (
     <>
-      <button type="button" className="ai-fab" onClick={() => setOpen((o) => !o)} aria-label={open ? 'Close assistant' : 'Ask Dev-Collab assistant'} aria-expanded={open}>
+      <button type="button" className="ai-fab" onClick={() => setOpen((o) => !o)} aria-label={open ? 'Close assistant' : 'Ask AI assistant'} aria-expanded={open}>
         <i className={`bi ${open ? 'bi-x-lg' : 'bi-stars'}`} aria-hidden="true" />
+        <span>{open ? 'Close' : 'Ask AI'}</span>
       </button>
       {open && (
         <section className="ai-window dc-card ai-panel" role="dialog" aria-label="Ask Dev-Collab">

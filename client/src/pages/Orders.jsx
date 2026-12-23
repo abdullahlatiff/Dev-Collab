@@ -95,7 +95,8 @@ export default function Orders() {
                     return (
                       <tr key={o._id}>
                         <td>
-                          {o.project && !o.project.deletedAt ? <Link to={`/projects/${o.project._id}`}>{o.projectTitle}</Link> : o.projectTitle}
+                          {/* a paid copy stays reachable after the seller deletes the project */}
+                          {o.project && (!o.project.deletedAt || (tab === 'purchases' && o.mode === 'copy' && o.status === 'paid')) ? <Link to={`/projects/${o.project._id}`}>{o.projectTitle}</Link> : o.projectTitle}
                           <div className="small text-muted">{o.paymentRef} · card •••• {o.cardLast4}</div>
                         </td>
                         <td>{other ? <Link to={`/u/${other.username}`}>{other.name}</Link> : <span className="text-muted">Deleted user</span>}</td>

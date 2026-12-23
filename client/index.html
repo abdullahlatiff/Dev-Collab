@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#14181f" />
+    <meta name="description" content="Share unfinished projects, find collaborators and build together." />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <title>Dev-Collab</title>
+    <script>
+      // apply the saved theme before the first paint, ThemeContext reads it from here
+      try {
+        const saved = localStorage.getItem('dc-theme');
+        if (saved === 'light' || saved === 'dark') document.documentElement.setAttribute('data-bs-theme', saved);
+      } catch {
+        // storage blocked, stay on the default dark theme
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

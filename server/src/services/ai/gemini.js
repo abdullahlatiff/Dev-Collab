@@ -42,7 +42,7 @@ export async function askChat(history, context) {
       model: env.geminiModel,
       contents,
       config: {
-        systemInstruction: `${SYSTEM}\n\nUseful platform data for this answer:\n${context}`,
+        systemInstruction: `${SYSTEM}\n\nUseful platform data for this answer:\n${context || 'No matching projects found for this question.'}`,
         temperature: 0.7,
         maxOutputTokens: 700,
       },

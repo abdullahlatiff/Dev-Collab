@@ -4,6 +4,8 @@ import User, { PUBLIC_USER } from '../models/User.js';
 import { Conversation, Message, Notification } from '../models/index.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
+import { chatUpload, IMAGE_TYPES } from '../middleware/upload.js';
+import { saveToGrid, streamFromGrid } from '../utils/gridfs.js';
 import { badRequest, forbidden, notFound, isObjectId } from '../utils/http.js';
 import { notify } from '../utils/events.js';
 
@@ -176,10 +178,29 @@ router.get('/conversations/:id/messages', async (req, res) => {
   res.json({ items, readMarks, hasMore: !after && items.length === 50 });
 });
 
-router.post('/conversations/:id/messages', validate(z.object({ text: z.string().trim().min(1).max(4000) })), async (req, res) => {
+// shared files are only for people in the chat. Pictures open in the page, ?download=1 saves them
+router.get('/conversations/:id/files/:fileId', async (req, res) => {
   const convo = await myConversation(req.params.id, req.user);
-  const message = await Message.create({ conversation: convo._id, sender: req.user._id, text: req.body.text });
-  convo.lastMessage = { text: req.body.text.slice(0, 120), sender: req.user._id, at: message.createdAt };
+  if (!isObjectId(req.params.fileId)) throw notFound('File');
+  const message = await Message.findOne({ conversation: convo._id, 'files.fileId': req.params.fileId }).select('files');
+  const file = message?.files.find((f) => String(f.fileId) === req.params.fileId);
+  if (!file) throw notFound('File');
+  const download = !!req.query.download || !IMAGE_TYPES.includes(file.type);
+  await streamFromGrid('files', file.fileId, res, { download, isPrivate: true });
+});
+
+// plain JSON for text, multipart when there are files
+router.post('/conversations/:id/messages', chatUpload, async (req, res) => {
+  const convo = await myConversation(req.params.id, req.user);
+  const text = String(req.body?.text ?? '').trim();
+  if (!text && !req.files?.length) throw badRequest('Write a message or attach a file');
+  if (text.length > 4000) throw badRequest('Messages can be up to 4000 characters');
+
+  const files = [];
+  for (const f of req.files || []) files.push(await saveToGrid('files', f, { conversation: String(convo._id) }));
+  const message = await Message.create({ conversation: convo._id, sender: req.user._id, text, files });
+  const preview = text || (files.length > 1 ? `Sent ${files.length} files` : `Sent ${files[0].name}`);
+  convo.lastMessage = { text: preview.slice(0, 120), sender: req.user._id, at: message.createdAt };
   const me = convo.members.find((m) => m.user.equals(req.user._id));
   if (me) me.lastReadAt = new Date();
   await convo.save();
@@ -194,7 +215,7 @@ router.post('/conversations/:id/messages', validate(z.object({ text: z.string().
         actor: req.user._id,
         type: 'message',
         title: convo.type === 'direct' ? `New message from ${req.user.name}` : `New message in ${convo.title}`,
-        body: req.body.text.slice(0, 100),
+        body: preview.slice(0, 100),
         link,
       });
     }

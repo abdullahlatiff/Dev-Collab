@@ -13,8 +13,8 @@ function client() {
   return async function call(method, path, body) {
     const res = await fetch(API + path, {
       method,
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
     });
     const set = res.headers.getSetCookie?.() || [];
     for (const c of set) if (c.startsWith('dc_token=')) cookie = c.split(';')[0];
@@ -204,6 +204,32 @@ async function main() {
     expect(await A('POST', '/chat/conversations/group', { title: 'Check group', memberIds: [users.b._id, users.c._id] }), 201);
   });
 
+  await step('uploads: profile cover, post files, private chat files', async () => {
+    const form = (field, name, type, text = '') => {
+      const fd = new FormData();
+      if (text) fd.append('text', text);
+      fd.append(field, new Blob(['check file'], { type }), name);
+      return fd;
+    };
+    const u = expect(await A('POST', '/users/me/cover', form('cover', 'c.png', 'image/png')), 200, 'cover').user;
+    expect(await A('GET', `/images/${u.cover}`), 200, 'cover image');
+    if (expect(await A('DELETE', '/users/me/cover'), 200).user.cover) throw new Error('cover not removed');
+    expect(await A('POST', '/users/me/cover', form('cover', 'c.pdf', 'application/pdf')), 400, 'pdf as cover');
+
+    expect(await A('POST', '/feed/posts', form('files', 'bad.html', 'text/html')), 400, 'html attachment');
+    const p = expect(await A('POST', '/feed/posts', form('files', 'notes.pdf', 'application/pdf')), 201).post;
+    expect(await B('GET', `/feed/posts/${p._id}/files/${p.files[0].fileId}`), 200, 'post file');
+    expect(await A('DELETE', `/feed/posts/${p._id}`), 200);
+    expect(await B('GET', `/feed/posts/${p._id}/files/${p.files[0].fileId}`), 404, 'deleted post file');
+
+    const m = expect(await A('POST', `/chat/conversations/${dm._id}/messages`, form('files', 'shot.png', 'image/png')), 201).message;
+    const path = `/chat/conversations/${dm._id}/files/${m.files[0].fileId}`;
+    expect(await B('GET', path), 200, 'chat member');
+    expect(await C('GET', path), 403, 'outsider');
+    expect(await client()('GET', path), 401, 'logged out');
+    expect(await A('POST', `/chat/conversations/${dm._id}/messages`, { text: '  ' }), 400, 'empty message');
+  });
+
   await step('notifications + badges', async () => {
     const b = expect(await A('GET', '/notifications/badges'), 200);
     if (b.notifications < 1) throw new Error('no notifications for A');
@@ -213,6 +239,17 @@ async function main() {
   await step('report + admin routes are protected', async () => {
     expect(await C('POST', '/reports', { targetType: 'post', targetId: post._id, reason: 'spam' }), 201);
     expect(await C('GET', '/admin/stats'), 403);
+  });
+
+  await step('owner can remove a collaborator', async () => {
+    expect(await C('DELETE', `/collab/projects/${project._id}/members/${users.b._id}`), 403, 'stranger');
+    expect(await A('DELETE', `/collab/projects/${project._id}/members/${users.b._id}`), 200);
+    expect(await B('GET', `/workspace/${project._id}`), 403, 'after removal');
+  });
+
+  await step('comments can be reported', async () => {
+    const { items } = expect(await A('GET', `/feed/posts/${post._id}/comments`), 200);
+    expect(await A('POST', '/reports', { targetType: 'comment', targetId: items[0]._id, reason: 'spam' }), 201);
   });
 
   await step('delete project → restore (undo)', async () => {

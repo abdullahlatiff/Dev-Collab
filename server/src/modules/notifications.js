@@ -22,20 +22,23 @@ router.get('/', async (req, res) => {
 // one cheap call the navbar polls every ~15s for all the little red badges
 router.get('/badges', async (req, res) => {
   const me = req.user._id;
-  const convos = await Conversation.find({ 'members.user': me }).select('members');
-  const unreadChats = await Promise.all(
-    convos.map(async (c) => {
-      const mine = c.members.find((m) => m.user.equals(me));
-      const n = await Message.exists({ conversation: c._id, sender: { $ne: me }, createdAt: { $gt: mine?.lastReadAt || new Date(0) } });
-      return n ? 1 : 0;
-    })
-  );
-  const [notifications, requests, reports] = await Promise.all([
+  const countUnreadChats = async () => {
+    const convos = await Conversation.find({ 'members.user': me }).select('members');
+    const unread = await Promise.all(
+      convos.map((c) => {
+        const mine = c.members.find((m) => m.user.equals(me));
+        return Message.exists({ conversation: c._id, sender: { $ne: me }, createdAt: { $gt: mine?.lastReadAt || new Date(0) } });
+      })
+    );
+    return unread.filter(Boolean).length;
+  };
+  const [messages, notifications, requests, reports] = await Promise.all([
+    countUnreadChats(),
     Notification.countDocuments({ user: me, read: false }),
     CollabRequest.countDocuments({ to: me, status: 'pending' }),
     req.user.role === 'admin' ? Report.countDocuments({ status: 'open' }) : 0,
   ]);
-  res.json({ notifications, requests, messages: unreadChats.reduce((a, b) => a + b, 0), reports });
+  res.json({ notifications, requests, messages, reports });
 });
 
 router.patch('/:id/read', async (req, res) => {

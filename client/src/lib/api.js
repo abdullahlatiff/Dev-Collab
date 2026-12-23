@@ -13,12 +13,17 @@ api.interceptors.response.use(
     const message = err.response?.data?.message || (err.code === 'ECONNABORTED' ? 'The server took too long to answer' : 'Network error, is the server running?');
     const e = new Error(message);
     e.status = err.response?.status;
+    e.config = err.config;
     e.details = err.response?.data?.details;
     return Promise.reject(e);
   }
 );
 
 export const imageUrl = (id) => (id ? `${BASE}/images/${id}` : null);
+export const postFileUrl = (postId, fileId) => `${BASE}/feed/posts/${postId}/files/${fileId}`;
+export const chatFileUrl = (chatId, fileId, download) => `${BASE}/chat/conversations/${chatId}/files/${fileId}${download ? '?download=1' : ''}`;
+// uploads get longer than the usual 30 seconds
+export const UPLOAD = { timeout: 180000 };
 export const fileUrl = (projectId, fileId) => `${BASE}/projects/${projectId}/files/${fileId}`;
 
 export default api;

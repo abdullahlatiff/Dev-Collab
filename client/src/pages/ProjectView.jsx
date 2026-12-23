@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Img from '../components/Img';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Modal, Button, Dropdown } from 'react-bootstrap';
 import api, { imageUrl, fileUrl } from '../lib/api';
@@ -8,6 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { Avatar, ConfirmModal, Cover, EmptyState, Loader, StatusBadge } from '../components/ui';
 import Markdown from '../components/Markdown';
 import ReportModal from '../components/ReportModal';
+import ImageViewer from '../components/ImageViewer';
 import { fileSize, money, timeAgo } from '../lib/format';
 
 function RevivalPlan({ project, onSaved }) {
@@ -177,6 +179,8 @@ export default function ProjectView() {
   const [join, setJoin] = useState({ role: '', message: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [viewing, setViewing] = useState(null);
+  const [removing, setRemoving] = useState(null); // the member the owner is about to remove
   const [report, setReport] = useState(false);
 
   if (loading) return <Loader />;
@@ -195,7 +199,7 @@ export default function ProjectView() {
     );
 
   const { project, access } = data;
-  const forSale = project.sale.mode !== 'none';
+  const forSale = project.sale.mode !== 'none' && !project.deletedAt;
   const requireLogin = () => navigate('/login', { state: { from: `/projects/${id}` } });
 
   const sendJoin = async () => {
@@ -252,15 +256,31 @@ export default function ProjectView() {
     reload();
   };
 
+  const removeMember = async () => {
+    try {
+      await api.delete(`/collab/projects/${project._id}/members/${removing._id}`);
+      setData({ ...data, project: { ...project, members: project.members.filter((m) => m.user?._id !== removing._id) } });
+      toast(`${removing.name} was removed from the team`, 'info');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+    setRemoving(null);
+  };
+
   return (
     <div className="row g-4">
       <div className="col-lg-8 d-flex flex-column gap-4">
-        {project.isDraft && (
+        {project.isDraft && !project.deletedAt && (
           <div className="alert alert-warning mb-0">
             This is a draft. Only you can see it. <Link to={`/projects/${project._id}/edit`}>Finish and publish it</Link>.
           </div>
         )}
-        {project.deletedAt && <div className="alert alert-danger mb-0">This project is in the trash.</div>}
+        {project.deletedAt &&
+          (access.boughtCopy && !access.isOwner ? (
+            <div className="alert alert-info mb-0">This project is no longer listed. You bought a copy, so you can still download its files.</div>
+          ) : (
+            <div className="alert alert-danger mb-0">{project.removedByAdmin ? 'This project was removed by an admin.' : 'This project is in the trash.'}</div>
+          ))}
 
         <Cover project={project} className="display-6" />
 
@@ -316,12 +336,13 @@ export default function ProjectView() {
             <div className="row g-2">
               {project.images.map((img, i) => (
                 <div key={img.fileId} className="col-6 col-md-4">
-                  <a href={imageUrl(img.fileId)} target="_blank" rel="noopener noreferrer">
-                    <img src={imageUrl(img.fileId)} alt={`${project.title} screenshot ${i + 1}`} className="w-100 rounded-3" style={{ aspectRatio: '4/3', objectFit: 'cover' }} loading="lazy" />
-                  </a>
+                  <button type="button" className="img-open rounded-3 overflow-hidden" onClick={() => setViewing(i)}>
+                    <Img src={imageUrl(img.fileId)} alt={`${project.title} screenshot ${i + 1}`} className="w-100 d-block" style={{ aspectRatio: '4/3', objectFit: 'cover' }} />
+                  </button>
                 </div>
               ))}
             </div>
+            <ImageViewer images={project.images.map((img, i) => ({ src: imageUrl(img.fileId), alt: `${project.title} screenshot ${i + 1}` }))} start={viewing} onHide={() => setViewing(null)} />
           </section>
         )}
 
@@ -386,7 +407,7 @@ export default function ProjectView() {
               </div>
             )}
             <div className="d-grid gap-2">
-              {access.isOwner || access.isMember ? (
+              {project.deletedAt ? null : access.isOwner || access.isMember ? (
                 <>
                   {!project.isDraft && (
                     <Link to={`/workspace/${project._id}`} className="btn btn-gradient">
@@ -441,7 +462,7 @@ export default function ProjectView() {
                 )}
               </div>
             )}
-            {user && (
+            {user && !project.deletedAt && (
               <div className="d-flex justify-content-end mt-2">
                 <Dropdown align="end">
                   <Dropdown.Toggle as="button" className="btn btn-ghost btn-sm border-0">
@@ -474,6 +495,11 @@ export default function ProjectView() {
                     </Link>
                     <div className="small text-muted">{m.role === 'owner' ? 'Owner' : m.title || 'Collaborator'}</div>
                   </div>
+                  {access.isOwner && !project.deletedAt && m.user && m.user._id !== user._id && (
+                    <button type="button" className="btn btn-ghost btn-sm ms-auto" aria-label={`Remove ${m.user.name} from the team`} title="Remove from team" onClick={() => setRemoving(m.user)}>
+                      <i className="bi bi-person-dash" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -546,6 +572,7 @@ export default function ProjectView() {
 
       <ConfirmModal show={confirmDelete} title="Delete this project?" body="It goes to the trash for 30 days. You can undo right after deleting or restore it from My projects → Trash." confirmLabel="Move to trash" danger onConfirm={remove} onHide={() => setConfirmDelete(false)} />
       <ConfirmModal show={confirmLeave} title="Leave the team?" body="You will lose access to the workspace and the team chat." confirmLabel="Leave" danger onConfirm={leave} onHide={() => setConfirmLeave(false)} />
+      <ConfirmModal show={!!removing} title={`Remove ${removing?.name || 'member'}?`} body="They will lose access to the workspace, the team chat and the project files." confirmLabel="Remove" danger onConfirm={removeMember} onHide={() => setRemoving(null)} />
       <ReportModal show={report} onHide={() => setReport(false)} targetType="project" targetId={project._id} />
     </div>
   );

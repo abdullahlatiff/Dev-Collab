@@ -5,7 +5,8 @@ let buckets = {};
 
 export async function connectDB() {
   mongoose.set('strictQuery', true);
-  await mongoose.connect(env.mongoUri);
+  // opening a connection takes several trips to the database, so keep some ready
+  await mongoose.connect(env.mongoUri, { minPoolSize: 8, maxPoolSize: 30 });
   const db = mongoose.connection.db;
   // separate buckets keep avatars / post images away from paid project files
   buckets = {

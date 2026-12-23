@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Offcanvas } from 'react-bootstrap';
-import api from '../lib/api';
 import useFetch from '../hooks/useFetch';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -107,31 +106,16 @@ function Filters({ params, update, meta }) {
 }
 
 export default function Explore() {
-  const { user } = useAuth();
+  const { user, pending } = useAuth();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
-  const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
   const { data: meta } = useFetch('/browse/meta');
   const recs = useFetch(user && !params.toString() ? '/browse/recommended' : null);
   const page = Number(params.get('page')) || 1;
   const query = params.toString();
 
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setError(null);
-    api
-      .get(`/browse/projects?${query}`)
-      .then((r) => live && setResult(r.data))
-      .catch((e) => live && setError(e))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
-  }, [query]);
+  const { data: result, loading, updating, error, reload } = useFetch(`/browse/projects?${query}`, [], { keepPrevious: true });
 
   // every filter lives in the URL, so a filtered view can be shared as a link
   const update = (changes) => {
@@ -176,6 +160,12 @@ export default function Explore() {
         }
       />
 
+      {!query && (pending || recs.loading) && (
+        <div className="mb-4">
+          <div className="skeleton mb-3" style={{ height: 18, width: 130 }} aria-hidden="true" />
+          <SkeletonCards n={3} />
+        </div>
+      )}
       {recs.data?.items?.length > 0 && (
         <section className="mb-4" aria-labelledby="recs">
           <h2 id="recs" className="h6 d-flex align-items-center gap-2 mb-3">
@@ -207,17 +197,17 @@ export default function Explore() {
         </aside>
 
         <div className="col-xl-9">
-          <ErrorBox error={error} />
-          {loading && !result ? (
+          <ErrorBox error={error} onRetry={reload} />
+          {loading ? (
             <SkeletonCards />
-          ) : result?.items.length === 0 ? (
+          ) : !result ? null : result.items.length === 0 ? (
             <EmptyState icon="bi-search" title="No projects match" text="Try removing a filter or searching for something broader." />
           ) : (
             <>
               <p className="small text-muted" aria-live="polite">
                 {result?.total} project{result?.total === 1 ? '' : 's'}
               </p>
-              <div className="row g-3" style={{ opacity: loading ? 0.6 : 1 }}>
+              <div className="row g-3" style={{ opacity: updating ? 0.6 : 1, transition: 'opacity 0.15s' }}>
                 {result?.items.map((p) => (
                   <div key={p._id} className="col-sm-6 col-lg-4">
                     <ProjectCard project={p} />

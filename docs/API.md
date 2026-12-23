@@ -39,6 +39,8 @@ Errors come back as `{ "message": "...", "details": [{ "field", "message" }] }`.
 | PATCH | `/users/me` | user | Profile fields: headline, bio, skills, experience[], links, availability… |
 | POST | `/users/me/avatar` | user | **multipart** `avatar` (image, max 5 MB) |
 | DELETE | `/users/me/avatar` | user | |
+| POST | `/users/me/cover` | user | **multipart** `cover` (image, max 5 MB), the profile banner |
+| DELETE | `/users/me/cover` | user | |
 | GET | `/users/:username` | — | Profile + public projects + `isFollowing` |
 | POST / DELETE | `/users/:id/follow` | user | Follow / unfollow |
 | GET | `/users/:id/followers`, `/users/:id/following` | — | Paginated |
@@ -50,12 +52,12 @@ Errors come back as `{ "message": "...", "details": [{ "field", "message" }] }`.
 | GET | `/projects/mine?tab=` | user | `published`, `drafts`, `collaborating`, `purchased`, `trash` |
 | POST | `/projects/ai/coach` | user | `notes, status?, category?` → suggested title, summary, description, tags, techStack, priceRange |
 | POST | `/projects` | user | Creates a **draft** |
-| GET | `/projects/:id` | — | Project + `access { isOwner, isMember, canDownload, boughtCopy, pendingRequestId }`. File names are shown as locked if you can't download |
+| GET | `/projects/:id` | — | Project + `access { isOwner, isMember, canDownload, boughtCopy, pendingRequestId }`. File names are shown as locked if you can't download. Buyers of a copy can still open a deleted project |
 | PATCH | `/projects/:id` | owner | Autosave target. Any project field, including `sale { mode, price, keepSeller }` |
 | POST | `/projects/:id/publish` | owner | Needs a title, a summary (10+ chars) and a description (30+ chars) |
 | POST | `/projects/:id/duplicate` | owner | Copies the text into a new draft |
 | DELETE | `/projects/:id` | owner | Soft delete (trash). Blocked if a copy was sold in the last 7 days |
-| POST | `/projects/:id/restore` | owner | Undo / restore from the trash |
+| POST | `/projects/:id/restore` | owner | Undo / restore from the trash. Projects removed by an admin can only be restored by an admin |
 | DELETE | `/projects/:id/permanent` | owner | Only for projects already in the trash |
 | POST | `/projects/:id/cover` | owner | **multipart** `cover` |
 | POST | `/projects/:id/images` | owner | **multipart** `images[]`, max 8 in total |
@@ -103,7 +105,8 @@ Errors come back as `{ "message": "...", "details": [{ "field", "message" }] }`.
 | GET | `/feed` | — | `?tab=for-you\|following\|saved, tag, author, cursor`. Cursor pagination (10 per page) |
 | GET | `/feed/trending-tags` | — | Last 14 days |
 | GET | `/feed/posts/:id` | — | |
-| POST | `/feed/posts` | user | **multipart**: `text`, `projectId?`, `images[]` (max 4). `#tags` are picked up from the text |
+| POST | `/feed/posts` | user | **multipart**: `text`, `projectId?`, `images[]` (max 4, 5 MB each), `files[]` (max 3, 10 MB each). `#tags` are picked up from the text |
+| GET | `/feed/posts/:id/files/:fileId` | — | Downloads a file attached to a post |
 | PATCH / DELETE | `/feed/posts/:id` | author (admins can also delete) | |
 | POST / DELETE | `/feed/posts/:id/like` | user | Returns the new `likesCount` |
 | POST / DELETE | `/feed/posts/:id/bookmark` | user | |
@@ -122,7 +125,8 @@ Errors come back as `{ "message": "...", "details": [{ "field", "message" }] }`.
 | POST | `/chat/conversations/:id/leave` | member | Not allowed for project chats |
 | GET | `/chat/conversations/:id` | member | |
 | GET | `/chat/conversations/:id/messages` | member | `?after=<id>` for polling, `?before=<id>` for older messages. Marks the chat as read |
-| POST | `/chat/conversations/:id/messages` | member | `text` |
+| POST | `/chat/conversations/:id/messages` | member | `text`, or **multipart** with `text?` and `files[]` (max 4, 10 MB each) |
+| GET | `/chat/conversations/:id/files/:fileId` | member | Images open inline, `?download=1` saves them |
 
 ## Notifications and reports
 

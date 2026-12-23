@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import api, { imageUrl } from '../lib/api';
+import api, { UPLOAD, imageUrl } from '../lib/api';
+import { IMAGE_ACCEPT, shrinkImage } from '../lib/files';
 import useFetch from '../hooks/useFetch';
 import { useToast } from '../context/ToastContext';
 import { Cover, Loader, TagInput, EmptyState } from '../components/ui';
@@ -92,12 +93,14 @@ function Uploads({ project, setProject }) {
 
   const upload = async (kind, files) => {
     if (!files?.length) return;
+    setBusy(kind);
     const fd = new FormData();
     const field = kind === 'cover' ? 'cover' : kind;
-    [...files].forEach((f) => fd.append(field, f));
-    setBusy(kind);
+    // project files are downloads, so only pictures are resized
+    const ready = kind === 'files' ? [...files] : await Promise.all([...files].map((f) => shrinkImage(f)));
+    ready.forEach((f) => fd.append(field, f));
     try {
-      const { data } = await api.post(`/projects/${project._id}/${kind}`, fd);
+      const { data } = await api.post(`/projects/${project._id}/${kind}`, fd, UPLOAD);
       setProject((p) => ({ ...p, ...data }));
       toast('Uploaded');
     } catch (e) {
@@ -125,7 +128,7 @@ function Uploads({ project, setProject }) {
             <Cover project={project} />
           </div>
           <div className="col-md-7">
-            <input ref={coverRef} type="file" accept="image/*" hidden onChange={(e) => upload('cover', e.target.files)} />
+            <input ref={coverRef} type="file" accept={IMAGE_ACCEPT} hidden onChange={(e) => upload('cover', e.target.files)} />
             <button type="button" className="btn btn-soft" onClick={() => coverRef.current.click()} disabled={busy === 'cover'}>
               <i className="bi bi-upload me-1" aria-hidden="true" /> {busy === 'cover' ? 'Uploading…' : project.cover ? 'Change cover' : 'Upload cover'}
             </button>
@@ -146,7 +149,7 @@ function Uploads({ project, setProject }) {
             </div>
           ))}
         </div>
-        <input ref={imgRef} type="file" accept="image/*" multiple hidden onChange={(e) => upload('images', e.target.files)} />
+        <input ref={imgRef} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(e) => upload('images', e.target.files)} />
         <div className="dropzone" role="button" tabIndex={0} onClick={() => imgRef.current.click()} onKeyDown={(e) => e.key === 'Enter' && imgRef.current.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload('images', e.dataTransfer.files); }}>
           <i className="bi bi-images fs-4 d-block mb-1" aria-hidden="true" />
           {busy === 'images' ? 'Uploading…' : 'Drop screenshots here or click to choose (up to 8)'}
@@ -183,7 +186,7 @@ export default function ProjectWizard() {
   const navigate = useNavigate();
   const toast = useToast();
   const [id, setId] = useState(routeId || null);
-  const existing = useFetch(routeId ? `/projects/${routeId}` : null);
+  const existing = useFetch(routeId ? `/projects/${routeId}` : null, [], { fresh: true });
   const meta = useFetch('/browse/meta');
   const [project, setProject] = useState(null); // server copy (files, cover, isDraft…)
   const [form, setForm] = useState(EMPTY);
@@ -193,7 +196,12 @@ export default function ProjectWizard() {
   const [savedAt, setSavedAt] = useState(null);
   const [saveError, setSaveError] = useState('');
   const [preview, setPreview] = useState(false);
-  const creating = useRef(false);
+  // saves run one at a time and always send the newest form, so typing during a save is never lost
+  const formRef = useRef(EMPTY);
+  const idRef = useRef(routeId || null);
+  const revision = useRef(0);
+  const savedRevision = useRef(0);
+  const queue = useRef(Promise.resolve());
 
   useEffect(() => {
     if (!existing.data) return;
@@ -203,15 +211,19 @@ export default function ProjectWizard() {
       return;
     }
     setProject(p);
-    setForm(Object.fromEntries(EDITABLE.map((k) => [k, p[k] ?? EMPTY[k]])));
+    formRef.current = Object.fromEntries(EDITABLE.map((k) => [k, p[k] ?? EMPTY[k]]));
+    setForm(formRef.current);
     setStep(p.isDraft ? p.wizardStep || 1 : 1);
     setSavedAt(p.updatedAt);
   }, [existing.data, navigate]);
 
-  const set = (k, v) => {
-    setForm((f) => ({ ...f, [k]: v }));
+  const change = (update) => {
+    formRef.current = update(formRef.current);
+    revision.current += 1;
+    setForm(formRef.current);
     setDirty(true);
   };
+  const set = (k, v) => change((f) => ({ ...f, [k]: v }));
 
   // draft autosave: 1.2s after the last change
   useEffect(() => {
@@ -221,7 +233,7 @@ export default function ProjectWizard() {
   }, [form, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const payload = (extra = {}) => {
-    const body = { ...form, ...extra };
+    const body = { ...formRef.current, ...extra };
     if (!body.title.trim()) body.title = 'Untitled project';
     if (body.sale.mode === 'none') body.sale = { ...body.sale, price: Number(body.sale.price) || 0 };
     else body.sale = { ...body.sale, price: Number(body.sale.price) };
@@ -229,27 +241,32 @@ export default function ProjectWizard() {
     return body;
   };
 
-  async function save(extra = {}) {
-    if (creating.current) return null;
+  function save() {
+    const run = queue.current.then(saveNow);
+    queue.current = run;
+    return run;
+  }
+
+  async function saveNow() {
+    const saved = revision.current;
     setSaving(true);
     setSaveError('');
     try {
       let data;
-      if (!id) {
-        creating.current = true;
-        ({ data } = await api.post('/projects', payload({ wizardStep: step, ...extra })));
+      if (!idRef.current) {
+        ({ data } = await api.post('/projects', payload({ wizardStep: step })));
+        idRef.current = data.project._id;
         setId(data.project._id);
         window.history.replaceState(null, '', `/projects/${data.project._id}/edit`);
-        creating.current = false;
       } else {
-        ({ data } = await api.patch(`/projects/${id}`, payload({ wizardStep: step, ...extra })));
+        ({ data } = await api.patch(`/projects/${idRef.current}`, payload({ wizardStep: step })));
       }
       setProject(data.project);
-      setDirty(false);
+      savedRevision.current = saved;
+      if (revision.current === saved) setDirty(false); // edited meanwhile: stay dirty, the next autosave picks it up
       setSavedAt(new Date());
       return data.project;
     } catch (e) {
-      creating.current = false;
       setSaveError(e.message);
       return null;
     } finally {
@@ -257,19 +274,30 @@ export default function ProjectWizard() {
     }
   }
 
+  // waits for a running save, then saves whatever is still unsaved. False if that failed.
+  const flush = async () => {
+    await queue.current;
+    while (!idRef.current || savedRevision.current !== revision.current) {
+      if (!(await save())) {
+        toast('Your latest changes could not be saved', 'error');
+        return false;
+      }
+    }
+    return true;
+  };
+
   const go = async (n) => {
-    if (n === 3 && !id) {
-      const p = await save();
-      if (!p) return;
+    if (n === 3 && !idRef.current) {
+      if (!(await flush())) return;
     } else if (dirty) await save();
     setStep(n);
     window.scrollTo(0, 0);
   };
 
   const publish = async () => {
-    if (dirty || !id) await save();
+    if (!(await flush())) return;
     try {
-      const { data } = await api.post(`/projects/${id || project?._id}/publish`);
+      const { data } = await api.post(`/projects/${idRef.current}/publish`);
       toast('Project published 🎉');
       navigate(`/projects/${data.project._id}`);
     } catch (e) {
@@ -281,7 +309,7 @@ export default function ProjectWizard() {
   if (routeId && existing.error) return <EmptyState icon="bi-folder-x" title="Project not found" />;
 
   const applyCoach = (s) => {
-    setForm((f) => ({
+    change((f) => ({
       ...f,
       title: s.title || f.title,
       summary: s.summary || f.summary,
@@ -290,7 +318,6 @@ export default function ProjectWizard() {
       techStack: s.techStack?.length ? s.techStack : f.techStack,
       sale: s.priceRange?.max ? { ...f.sale, price: f.sale.price || Math.round((s.priceRange.min + s.priceRange.max) / 2) } : f.sale,
     }));
-    setDirty(true);
   };
 
   const isPublished = project && !project.isDraft;
@@ -450,7 +477,7 @@ export default function ProjectWizard() {
                   ['transfer', 'bi-arrow-left-right', 'Transfer ownership', 'One buyer becomes the new owner of the project and workspace.'],
                 ].map(([v, icon, label, text]) => (
                   <div key={v} className="col-md-4">
-                    <label className={`dc-card p-3 h-100 d-block ${form.sale.mode === v ? 'border-primary' : ''}`} style={{ cursor: 'pointer', borderWidth: form.sale.mode === v ? 2 : 1 }}>
+                    <label className={`dc-card pick p-3 h-100 d-block ${form.sale.mode === v ? 'border-primary' : ''}`} style={{ borderWidth: form.sale.mode === v ? 2 : 1 }}>
                       <input type="radio" name="sale" className="visually-hidden" checked={form.sale.mode === v} onChange={() => set('sale', { ...form.sale, mode: v })} />
                       <i className={`bi ${icon} fs-5 d-block mb-2`} style={{ color: 'var(--dc-accent)' }} aria-hidden="true" />
                       <div className="fw-semibold">{label}</div>
@@ -529,7 +556,7 @@ export default function ProjectWizard() {
             Next <i className="bi bi-arrow-right ms-1" aria-hidden="true" />
           </button>
         ) : isPublished ? (
-          <button type="button" className="btn btn-gradient" onClick={async () => { await save(); navigate(`/projects/${project._id}`); }}>
+          <button type="button" className="btn btn-gradient" onClick={async () => { if (await flush()) navigate(`/projects/${project._id}`); }}>
             Save & view
           </button>
         ) : (

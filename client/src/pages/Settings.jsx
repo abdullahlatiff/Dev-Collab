@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Modal, Button } from 'react-bootstrap';
-import api from '../lib/api';
+import api, { imageUrl } from '../lib/api';
+import { IMAGE_ACCEPT } from '../lib/files';
+import useProfileImage from '../hooks/useProfileImage';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { Avatar, PageHeader, TagInput } from '../components/ui';
+import { gradientFor } from '../lib/format';
 
 const pick = (u) => ({
   name: u.name,
@@ -26,6 +29,12 @@ function ProfileForm() {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+  const coverRef = useRef(null);
+  const photo = useProfileImage();
+  const choose = (kind) => (e) => {
+    photo.upload(kind, e.target.files[0]);
+    e.target.value = '';
+  };
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const save = async (e) => {
@@ -45,24 +54,6 @@ function ProfileForm() {
     }
   };
 
-  const avatar = async (file) => {
-    if (!file) return;
-    const fd = new FormData();
-    fd.append('avatar', file);
-    try {
-      const { data } = await api.post('/users/me/avatar', fd);
-      setUser(data.user);
-      toast('Photo updated');
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  };
-
-  const removeAvatar = async () => {
-    const { data } = await api.delete('/users/me/avatar');
-    setUser(data.user);
-  };
-
   const exp = form.experience;
   const setExp = (i, k, v) => set('experience', exp.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
 
@@ -70,19 +61,34 @@ function ProfileForm() {
     <div className="row g-4">
       <form className="col-lg-8 d-flex flex-column gap-4" onSubmit={save} noValidate>
         <section className="dc-card p-4">
-          <h2 className="h6 mb-3">Photo</h2>
+          <h2 className="h6 mb-3">Photo and cover</h2>
           <div className="d-flex align-items-center gap-3">
             <Avatar user={user} size={72} />
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => avatar(e.target.files[0])} />
-            <button type="button" className="btn btn-soft btn-sm" onClick={() => fileRef.current.click()}>
-              Upload new
+            <input ref={fileRef} type="file" accept={IMAGE_ACCEPT} hidden onChange={choose('avatar')} />
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => fileRef.current.click()} disabled={!!photo.busy}>
+              {photo.busy === 'avatar' ? 'Saving…' : 'Upload photo'}
             </button>
             {user.avatar && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={removeAvatar}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => photo.remove('avatar')} disabled={!!photo.busy}>
                 Remove
               </button>
             )}
           </div>
+          <div className="d-flex flex-wrap align-items-center gap-3 mt-3 pt-3 border-top">
+            <div className="rounded-3 overflow-hidden" style={{ width: 168, height: 56, background: gradientFor(user.username) }}>
+              {user.cover && <img src={imageUrl(user.cover)} alt="Your cover" className="w-100 h-100" style={{ objectFit: 'cover' }} />}
+            </div>
+            <input ref={coverRef} type="file" accept={IMAGE_ACCEPT} hidden onChange={choose('cover')} />
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => coverRef.current.click()} disabled={!!photo.busy}>
+              {photo.busy === 'cover' ? 'Saving…' : 'Upload cover'}
+            </button>
+            {user.cover && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => photo.remove('cover')} disabled={!!photo.busy}>
+                Remove
+              </button>
+            )}
+          </div>
+          <div className="form-text mt-2">JPG, PNG, WEBP or GIF, up to 5 MB. Wide pictures work best as covers.</div>
         </section>
 
         <section className="dc-card p-4">

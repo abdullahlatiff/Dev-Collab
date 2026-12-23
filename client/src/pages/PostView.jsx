@@ -6,7 +6,7 @@ import { EmptyState, Loader } from '../components/ui';
 export default function PostView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data, loading, error } = useFetch(`/feed/posts/${id}`);
+  const { data, setData, loading, error } = useFetch(`/feed/posts/${id}`, [], { keep: true });
 
   if (loading) return <Loader />;
   if (error)
@@ -27,7 +27,7 @@ export default function PostView() {
       <button type="button" className="btn btn-ghost mb-3" onClick={() => navigate(-1)}>
         <i className="bi bi-arrow-left me-1" aria-hidden="true" /> Back
       </button>
-      <PostCard post={data.post} openComments onDeleted={() => navigate('/feed')} />
+      <PostCard post={data.post} openComments onChange={(_, change) => setData((d) => ({ ...d, post: change(d.post) }))} onDeleted={() => navigate('/feed')} />
     </div>
   );
 }

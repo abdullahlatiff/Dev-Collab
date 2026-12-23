@@ -56,7 +56,7 @@ router.get('/mine', requireAuth, async (req, res) => {
   else if (tab === 'collaborating') filter = { 'members.user': me, owner: { $ne: me }, deletedAt: null };
   else if (tab === 'purchased') {
     const ids = await Order.find({ buyer: me, mode: 'copy', status: 'paid' }).distinct('project');
-    filter = { _id: { $in: ids }, deletedAt: null };
+    filter = { _id: { $in: ids } }; // also deleted ones, buyers keep what they paid for
   } else filter = { owner: me, isDraft: false, deletedAt: null };
 
   const items = await Project.find(filter).populate(populate).sort({ updatedAt: -1 }).limit(100);
@@ -99,7 +99,10 @@ router.get('/:id', optionalAuth, async (req, res) => {
   const isMember = !!user && project.isMember(user._id);
   const isAdmin = user?.role === 'admin';
 
-  if ((project.deletedAt || project.isDraft) && !isOwner && !isAdmin) throw notFound('Project');
+  const boughtCopy = await hasBoughtCopy(project._id, user?._id);
+
+  // buyers of a copy can still open a deleted project to download their files
+  if ((project.deletedAt || project.isDraft) && !isOwner && !isAdmin && !boughtCopy) throw notFound('Project');
 
   if (!isOwner && !isMember) {
     // count a view, but not the owner's own visits
@@ -108,11 +111,10 @@ router.get('/:id', optionalAuth, async (req, res) => {
   }
   await project.populate(populate);
 
-  const [pendingRequest, boughtCopy, download] = await Promise.all([
+  const [pendingRequest, download] = await Promise.all([
     user && !isMember
       ? CollabRequest.findOne({ project: project._id, from: user._id, status: 'pending', type: 'request' }).select('_id')
       : null,
-    hasBoughtCopy(project._id, user?._id),
     canDownload(project, user),
   ]);
 
@@ -200,6 +202,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
     throw badRequest('Someone bought this project in the last 7 days. Take it off sale instead, you can delete it after the refund window.');
   }
   project.deletedAt = new Date();
+  project.removedByAdmin = !project.isOwner(req.user._id);
   await project.save();
   res.json({ ok: true, message: `Moved to trash. It will be removed for good after ${TRASH_DAYS} days.` });
 });
@@ -208,7 +211,9 @@ router.post('/:id/restore', requireAuth, async (req, res) => {
   const project = await getProject(req.params.id, { withDeleted: true });
   assertOwner(project, req.user);
   if (project.purged) throw badRequest('This project was permanently deleted');
+  if (project.removedByAdmin && req.user.role !== 'admin') throw forbidden('An admin removed this project, so only an admin can restore it');
   project.deletedAt = null;
+  project.removedByAdmin = false;
   await project.save();
   res.json({ project });
 });
@@ -230,6 +235,8 @@ export async function purgeProject(project) {
   if (!buyers) for (const f of project.files) await removeFromGrid('files', f.fileId);
 
   const convos = await Conversation.find({ project: project._id }).distinct('_id');
+  const shared = await Message.find({ conversation: { $in: convos }, 'files.0': { $exists: true } }).select('files');
+  for (const m of shared) for (const f of m.files) await removeFromGrid('files', f.fileId);
   await Promise.all([
     Task.deleteMany({ project: project._id }),
     Meeting.deleteMany({ project: project._id }),

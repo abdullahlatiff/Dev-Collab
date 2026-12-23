@@ -6,7 +6,8 @@ import compression from 'compression';
 import morgan from 'morgan';
 import { rateLimit } from 'express-rate-limit';
 import env from './config/env.js';
-import { streamFromGrid } from './utils/gridfs.js';
+import { sendImage } from './utils/gridfs.js';
+import { forgetOnWrite } from './utils/cache.js';
 import { isObjectId, notFound } from './utils/http.js';
 import { notFoundHandler, errorHandler } from './middleware/error.js';
 import { aiMode } from './services/ai/index.js';
@@ -44,9 +45,10 @@ app.get('/api/health', (req, res) => res.json({ ok: true, ai: aiMode(), time: ne
 // public images (avatars, covers, post images). Project files are NOT served here.
 app.get('/api/images/:id', async (req, res) => {
   if (!isObjectId(req.params.id)) throw notFound('Image');
-  await streamFromGrid('images', req.params.id, res);
+  await sendImage(req.params.id, res);
 });
 
+app.use('/api', forgetOnWrite);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/projects', projectRoutes);

@@ -1,31 +1,31 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import { Loader } from './components/ui';
+import { pages } from './lib/pages';
 
-// each page is its own chunk, so the first load stays small
-const Landing = lazy(() => import('./pages/Landing'));
-const About = lazy(() => import('./pages/About'));
-const Login = lazy(() => import('./pages/Login'));
-const Register = lazy(() => import('./pages/Register'));
-const Feed = lazy(() => import('./pages/Feed'));
-const PostView = lazy(() => import('./pages/PostView'));
-const Explore = lazy(() => import('./pages/Explore'));
-const ProjectView = lazy(() => import('./pages/ProjectView'));
-const ProjectWizard = lazy(() => import('./pages/ProjectWizard'));
-const MyProjects = lazy(() => import('./pages/MyProjects'));
-const Profile = lazy(() => import('./pages/Profile'));
-const Settings = lazy(() => import('./pages/Settings'));
-const People = lazy(() => import('./pages/People'));
-const Requests = lazy(() => import('./pages/Requests'));
-const Orders = lazy(() => import('./pages/Orders'));
-const Checkout = lazy(() => import('./pages/Checkout'));
-const Messages = lazy(() => import('./pages/Messages'));
-const Notifications = lazy(() => import('./pages/Notifications'));
-const Workspace = lazy(() => import('./pages/Workspace'));
-const Admin = lazy(() => import('./pages/Admin'));
-const NotFound = lazy(() => import('./pages/NotFound'));
+const Landing = lazy(pages.Landing);
+const About = lazy(pages.About);
+const Login = lazy(pages.Login);
+const Register = lazy(pages.Register);
+const Feed = lazy(pages.Feed);
+const PostView = lazy(pages.PostView);
+const Explore = lazy(pages.Explore);
+const ProjectView = lazy(pages.ProjectView);
+const ProjectWizard = lazy(pages.ProjectWizard);
+const MyProjects = lazy(pages.MyProjects);
+const Profile = lazy(pages.Profile);
+const Settings = lazy(pages.Settings);
+const People = lazy(pages.People);
+const Requests = lazy(pages.Requests);
+const Orders = lazy(pages.Orders);
+const Checkout = lazy(pages.Checkout);
+const Messages = lazy(pages.Messages);
+const Notifications = lazy(pages.Notifications);
+const Workspace = lazy(pages.Workspace);
+const Admin = lazy(pages.Admin);
+const NotFound = lazy(pages.NotFound);
 
 function RequireAuth({ children, admin = false }) {
   const { user, loading } = useAuth();
@@ -48,13 +48,38 @@ function Home() {
   return user ? <Navigate to="/feed" replace /> : <Landing />;
 }
 
-// move focus to the page and back to the top on every route change (helps screen readers)
+const scrolls = new Map(); // how far down each visited page was
+const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// On every page change: fade the new page in, start at the top (or where you were, when going back)
+// and move focus to the page, which helps screen readers.
 function RouteFocus() {
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
+  const type = useNavigationType();
+  const at = useRef(key);
+  const last = useRef(pathname);
+
   useEffect(() => {
-    window.scrollTo(0, 0);
-    document.getElementById('main')?.focus({ preventScroll: true });
-  }, [pathname]);
+    window.history.scrollRestoration = 'manual';
+    const onScroll = () => scrolls.set(at.current, window.scrollY);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useLayoutEffect(() => {
+    at.current = key;
+  }, [key]);
+
+  useLayoutEffect(() => {
+    window.scrollTo({ top: type === 'POP' ? scrolls.get(key) || 0 : 0, behavior: 'instant' });
+    const main = document.getElementById('main');
+    main?.focus({ preventScroll: true });
+    const from = last.current;
+    last.current = pathname;
+    const betweenChats = from.startsWith('/messages') && pathname.startsWith('/messages');
+    if (from === pathname || betweenChats || lessMotion.matches) return;
+    main?.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' });
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 

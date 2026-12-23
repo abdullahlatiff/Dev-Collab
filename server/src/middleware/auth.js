@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import env from '../config/env.js';
 import User from '../models/User.js';
 import { unauthorized, forbidden } from '../utils/http.js';
+import { remember } from '../utils/cache.js';
 
 export const COOKIE_NAME = 'dc_token';
 
@@ -34,7 +35,9 @@ async function readUser(req) {
   if (!token) return null;
   try {
     const payload = jwt.verify(token, env.jwtSecret);
-    const user = await User.findById(payload.sub);
+    // reads may share a recently loaded user, anything that changes data loads its own
+    const load = () => User.findById(payload.sub);
+    const user = await (req.method === 'GET' ? remember(`user:${payload.sub}`, 15 * 1000, load) : load());
     // tokenVersion bumps on password change / logout-all, which kills old cookies
     if (!user || user.isBanned || user.tokenVersion !== payload.tv) return null;
     return user;

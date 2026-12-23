@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { load, peek } from '../lib/cache';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Modal, Button, Dropdown } from 'react-bootstrap';
 import api from '../lib/api';
@@ -143,7 +144,7 @@ function TaskCard({ task, onOpen, onMove, dragging, setDragging }) {
     >
       <div className="d-flex align-items-start gap-2 mb-1">
         {task.label && (
-          <span className="label-chip" style={{ background: `${labelColor(task.label)}22`, color: labelColor(task.label) }}>
+          <span className="label-chip" style={{ '--label': labelColor(task.label) }}>
             {task.label}
           </span>
         )}
@@ -273,7 +274,7 @@ function ListView({ tasks, onOpen, onToggleDone }) {
                 <button type="button" className="btn p-0 border-0 text-start" onClick={() => onOpen(t)}>
                   <span className={t.status === 'done' ? 'text-decoration-line-through text-muted' : 'fw-semibold'}>{t.title}</span>
                 </button>
-                {t.label && <span className="label-chip ms-2" style={{ background: `${labelColor(t.label)}22`, color: labelColor(t.label) }}>{t.label}</span>}
+                {t.label && <span className="label-chip ms-2" style={{ '--label': labelColor(t.label) }}>{t.label}</span>}
               </td>
               <td className="small">{TASK_LABEL[t.status]}</td>
               <td>{t.assignee ? <span className="d-flex align-items-center gap-2 small"><Avatar user={t.assignee} size={22} />{t.assignee.name}</span> : <span className="small text-muted">—</span>}</td>
@@ -476,19 +477,20 @@ export default function Workspace() {
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'board';
   const { data, error, loading, reload: reloadInfo } = useFetch(`/workspace/${id}`);
-  const [tasks, setTasks] = useState(null);
+  const tasksUrl = `/workspace/${id}/tasks`;
+  const [tasks, setTasks] = useState(() => peek(tasksUrl)?.items || null);
   const [mine, setMine] = useState(false);
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
 
   const loadTasks = useCallback(async () => {
-    const { data: d } = await api.get(`/workspace/${id}/tasks`);
+    const d = await load(tasksUrl);
     setTasks(d.items);
-  }, [id]);
+  }, [tasksUrl]);
 
   useEffect(() => {
-    setTasks(null);
-  }, [id]);
+    setTasks(peek(tasksUrl)?.items || null);
+  }, [tasksUrl]);
   // teammates' changes show up without refreshing
   usePolling(loadTasks, data && (tab === 'board' || tab === 'list') && !editing ? 10000 : null);
 

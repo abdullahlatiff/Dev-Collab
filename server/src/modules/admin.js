@@ -117,6 +117,7 @@ router.delete('/projects/:id', validate(z.object({ note: z.string().max(300).def
   const project = await Project.findById(req.params.id);
   if (!project) throw notFound('Project');
   project.deletedAt = new Date();
+  project.removedByAdmin = true;
   project.sale.mode = 'none';
   await project.save();
   await audit(req.user._id, 'remove_project', 'project', project._id, req.body.note || project.title);
@@ -126,7 +127,7 @@ router.delete('/projects/:id', validate(z.object({ note: z.string().max(300).def
 
 router.post('/projects/:id/restore', async (req, res) => {
   if (!isObjectId(req.params.id)) throw notFound('Project');
-  const project = await Project.findByIdAndUpdate(req.params.id, { deletedAt: null }, { returnDocument: 'after' });
+  const project = await Project.findByIdAndUpdate(req.params.id, { deletedAt: null, removedByAdmin: false }, { returnDocument: 'after' });
   if (!project) throw notFound('Project');
   await audit(req.user._id, 'restore_project', 'project', project._id, project.title);
   res.json({ project });
@@ -174,7 +175,7 @@ async function describeTarget(r) {
   }
   if (r.targetType === 'post') {
     const p = await Post.findById(id).select('text isHidden');
-    return p ? { label: p.text.slice(0, 80) || '(image post)', link: `/feed/post/${p._id}`, state: p.isHidden ? 'hidden' : 'visible' } : null;
+    return p ? { label: p.text.slice(0, 80) || '(post without text)', link: `/feed/post/${p._id}`, state: p.isHidden ? 'hidden' : 'visible' } : null;
   }
   const c = await Comment.findById(id).select('text post isHidden');
   return c ? { label: c.text.slice(0, 80), link: `/feed/post/${c.post}`, state: c.isHidden ? 'hidden' : 'visible' } : null;
@@ -215,7 +216,7 @@ router.patch(
       } else throw badRequest('Only posts and comments can be hidden');
     } else if (action === 'remove') {
       if (report.targetType !== 'project') throw badRequest('Only projects can be removed this way');
-      await Project.updateOne({ _id: t }, { deletedAt: new Date(), 'sale.mode': 'none' });
+      await Project.updateOne({ _id: t }, { deletedAt: new Date(), removedByAdmin: true, 'sale.mode': 'none' });
     } else if (action === 'ban') {
       let userId = t;
       if (report.targetType === 'project') userId = (await Project.findById(t).select('owner'))?.owner;

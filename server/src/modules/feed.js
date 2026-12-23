@@ -5,10 +5,11 @@ import Project from '../models/Project.js';
 import { Post, Comment, Like, Bookmark, Follow } from '../models/index.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth, optionalAuth } from '../middleware/auth.js';
-import { imageUpload } from '../middleware/upload.js';
-import { saveToGrid, removeFromGrid } from '../utils/gridfs.js';
+import { postUpload } from '../middleware/upload.js';
+import { saveToGrid, removeFromGrid, streamFromGrid } from '../utils/gridfs.js';
 import { badRequest, forbidden, notFound, isObjectId } from '../utils/http.js';
 import { notify } from '../utils/events.js';
+import { remember } from '../utils/cache.js';
 
 const router = Router();
 const PAGE = 10;
@@ -58,7 +59,10 @@ router.get('/', optionalAuth, async (req, res) => {
     filter._id = { ...filter._id, $in: await Bookmark.find({ user: req.user._id }).distinct('post') };
   }
 
-  const posts = await Post.find(filter).populate(postPopulate).sort({ _id: -1 }).limit(PAGE + 1);
+  const load = () => Post.find(filter).populate(postPopulate).sort({ _id: -1 }).limit(PAGE + 1);
+  // the public feed is the same for everyone, likes and bookmarks are added per person below
+  const personal = !author && (tab === 'following' || tab === 'saved');
+  const posts = await (personal ? load() : remember(`feed:${JSON.stringify(filter)}`, 15 * 1000, load));
   const hasMore = posts.length > PAGE;
   const page = posts.slice(0, PAGE);
   res.json({ items: await decorate(page, req.user), nextCursor: hasMore ? page[page.length - 1]._id : null });
@@ -66,13 +70,15 @@ router.get('/', optionalAuth, async (req, res) => {
 
 router.get('/trending-tags', async (req, res) => {
   const since = new Date(Date.now() - 14 * 864e5);
-  const rows = await Post.aggregate([
-    { $match: { isHidden: false, createdAt: { $gte: since } } },
-    { $unwind: '$tags' },
-    { $group: { _id: '$tags', posts: { $sum: 1 }, likes: { $sum: '$likesCount' } } },
-    { $sort: { posts: -1, likes: -1 } },
-    { $limit: 8 },
-  ]);
+  const rows = await remember('trending-tags', 30 * 1000, () =>
+    Post.aggregate([
+      { $match: { isHidden: false, createdAt: { $gte: since } } },
+      { $unwind: '$tags' },
+      { $group: { _id: '$tags', posts: { $sum: 1 }, likes: { $sum: '$likesCount' } } },
+      { $sort: { posts: -1, likes: -1 } },
+      { $limit: 8 },
+    ])
+  );
   res.json(rows.map((r) => ({ tag: r._id, posts: r.posts })));
 });
 
@@ -84,10 +90,20 @@ router.get('/posts/:id', optionalAuth, async (req, res) => {
   res.json({ post: json });
 });
 
-router.post('/posts', requireAuth, imageUpload.array('images', 4), async (req, res) => {
-  const text = String(req.body.text || '').trim();
-  const projectId = req.body.projectId || null;
-  if (!text && !req.files?.length && !projectId) throw badRequest('Write something, add an image or share a project');
+// documents attached to a post, as public as the post itself
+router.get('/posts/:id/files/:fileId', async (req, res) => {
+  const post = await livePost(req.params.id);
+  if (!post.files.some((f) => String(f.fileId) === req.params.fileId)) throw notFound('File');
+  await streamFromGrid('files', req.params.fileId, res, { download: true });
+});
+
+router.post('/posts', requireAuth, postUpload, async (req, res) => {
+  const text = String(req.body?.text || '').trim();
+  const projectId = req.body?.projectId || null;
+  const pictures = req.files?.images || [];
+  const documents = req.files?.files || [];
+  if (!text && !pictures.length && !documents.length && !projectId) throw badRequest('Write something, attach a file or share a project');
+  if (pictures.some((f) => f.size > 5 * 1024 * 1024)) throw badRequest('Images must be under 5 MB');
   if (text.length > 2000) throw badRequest('Posts can be up to 2000 characters');
 
   let project = null;
@@ -97,9 +113,12 @@ router.post('/posts', requireAuth, imageUpload.array('images', 4), async (req, r
     if (!project) throw notFound('Project');
   }
   const images = [];
-  for (const f of req.files || []) images.push((await saveToGrid('images', f, { owner: String(req.user._id), use: 'post' })).fileId);
+  for (const f of pictures) images.push((await saveToGrid('images', f, { owner: String(req.user._id), use: 'post' })).fileId);
 
-  const post = await Post.create({ author: req.user._id, text, images, project: project?._id || null, tags: hashtags(text) });
+  const files = [];
+  for (const f of documents) files.push(await saveToGrid('files', f, { owner: String(req.user._id), use: 'post' }));
+
+  const post = await Post.create({ author: req.user._id, text, images, files, project: project?._id || null, tags: hashtags(text) });
   await post.populate(postPopulate);
   const [json] = await decorate([post], req.user);
   res.status(201).json({ post: json });
@@ -124,6 +143,7 @@ router.delete('/posts/:id', requireAuth, async (req, res) => {
   if (!post) throw notFound('Post');
   if (!post.author.equals(req.user._id) && req.user.role !== 'admin') throw forbidden();
   for (const img of post.images) await removeFromGrid('images', img);
+  for (const f of post.files) await removeFromGrid('files', f.fileId);
   await Promise.all([
     Comment.deleteMany({ post: post._id }),
     Like.deleteMany({ post: post._id }),

@@ -71,11 +71,15 @@ const ownershipSchema = new mongoose.Schema(
 export const OwnershipHistory = mongoose.model('OwnershipHistory', ownershipSchema);
 
 // ---------- feed ----------
+// an uploaded document or chat picture, the bytes live in the "files" bucket
+const attachmentSchema = new mongoose.Schema({ fileId: ObjectId, name: String, size: Number, type: String }, { _id: false });
+
 const postSchema = new mongoose.Schema(
   {
     author: { type: ObjectId, ref: 'User', required: true, index: true },
     text: { type: String, maxlength: 2000, default: '' },
     images: { type: [ObjectId], default: [] },
+    files: { type: [attachmentSchema], default: [] },
     project: { type: ObjectId, ref: 'Project', default: null }, // "share a project" card
     tags: { type: [String], default: [] },
     likesCount: { type: Number, default: 0 },
@@ -147,7 +151,8 @@ const messageSchema = new mongoose.Schema(
   {
     conversation: { type: ObjectId, ref: 'Conversation', required: true },
     sender: { type: ObjectId, ref: 'User', default: null }, // null = system message
-    text: { type: String, required: true, maxlength: 4000 },
+    text: { type: String, default: '', maxlength: 4000 }, // can be empty when there are files
+    files: { type: [attachmentSchema], default: [] },
   },
   opts
 );

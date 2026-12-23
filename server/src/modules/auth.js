@@ -134,8 +134,11 @@ router.delete(
     }
     await Follow.deleteMany({ $or: [{ follower: uid }, { following: uid }] });
 
-    const posts = await Post.find({ author: uid }, '_id images');
-    for (const p of posts) for (const img of p.images) await removeFromGrid('images', img);
+    const posts = await Post.find({ author: uid }, '_id images files');
+    for (const p of posts) {
+      for (const img of p.images) await removeFromGrid('images', img);
+      for (const f of p.files) await removeFromGrid('files', f.fileId);
+    }
     const postIds = posts.map((p) => p._id);
     await Promise.all([
       Comment.deleteMany({ $or: [{ author: uid }, { post: { $in: postIds } }] }),
@@ -147,6 +150,7 @@ router.delete(
       OwnershipHistory.updateMany({ to: uid }, { $unset: { to: 1 } }),
     ]);
     await removeFromGrid('images', user.avatar);
+    await removeFromGrid('images', user.cover);
     await User.deleteOne({ _id: uid });
 
     clearAuthCookie(res);

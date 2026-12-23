@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -10,6 +10,7 @@ export function FollowButton({ userId, initial = false, size = 'sm', onChange })
   const toast = useToast();
   const [following, setFollowing] = useState(initial);
   const [busy, setBusy] = useState(false);
+  useEffect(() => setFollowing(initial), [initial]);
   if (!user || user._id === userId) return null;
 
   const toggle = async () => {

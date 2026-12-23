@@ -17,7 +17,7 @@ export default function Checkout() {
   const { projectId } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { data, loading, error } = useFetch(`/projects/${projectId}`);
+  const { data, loading, error } = useFetch(`/projects/${projectId}`, [], { fresh: true });
   const [card, setCard] = useState({ name: '', number: '', expiry: '', cvc: '' });
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);

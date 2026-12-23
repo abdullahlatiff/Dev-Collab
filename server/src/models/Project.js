@@ -65,6 +65,7 @@ const projectSchema = new mongoose.Schema(
     views: { type: Number, default: 0 },
     salesCount: { type: Number, default: 0 },
     deletedAt: { type: Date, default: null },
+    removedByAdmin: { type: Boolean, default: false }, // the owner can't restore these, only an admin can
     purged: { type: Boolean, default: false }, // stub kept only so buyers can still download
   },
   { timestamps: true }

@@ -1,21 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import api from '../lib/api';
+import api, { UPLOAD } from '../lib/api';
+import { DOC_ACCEPT, IMAGE_ACCEPT, attachmentProblem, imageProblem, isImage, shrinkImage } from '../lib/files';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Avatar } from './ui';
+import { PendingFiles } from './Attachments';
 
 const MAX = 2000;
+const MAX_IMAGES = 4;
+const MAX_DOCS = 3;
 
 export default function PostComposer({ onPosted }) {
   const { user } = useAuth();
   const toast = useToast();
   const [text, setText] = useState('');
-  const [files, setFiles] = useState([]);
+  const [files, setFiles] = useState([]); // pictures
+  const [docs, setDocs] = useState([]);
   const [projectId, setProjectId] = useState('');
   const [myProjects, setMyProjects] = useState(null);
   const [showProjects, setShowProjects] = useState(false);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+  const docRef = useRef(null);
   const previews = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
   useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
 
@@ -28,24 +34,39 @@ export default function PostComposer({ onPosted }) {
   };
 
   const addFiles = (list) => {
-    const imgs = [...list].filter((f) => f.type.startsWith('image/'));
-    if (imgs.some((f) => f.size > 5 * 1024 * 1024)) toast('Images must be under 5 MB', 'error');
-    setFiles((cur) => [...cur, ...imgs.filter((f) => f.size <= 5 * 1024 * 1024)].slice(0, 4));
+    const imgs = [];
+    const others = [];
+    for (const f of list) {
+      const problem = isImage(f) ? imageProblem(f) : attachmentProblem(f);
+      if (problem) toast(problem, 'error');
+      else (isImage(f) ? imgs : others).push(f);
+    }
+    if (files.length + imgs.length > MAX_IMAGES) toast(`A post can have up to ${MAX_IMAGES} images`, 'error');
+    if (docs.length + others.length > MAX_DOCS) toast(`A post can have up to ${MAX_DOCS} files`, 'error');
+    setFiles([...files, ...imgs].slice(0, MAX_IMAGES));
+    setDocs([...docs, ...others].slice(0, MAX_DOCS));
   };
+  const picked = (e) => {
+    addFiles([...e.target.files]);
+    e.target.value = ''; // lets the same file be picked again
+  };
+  const empty = !text.trim() && !files.length && !docs.length && !projectId;
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!text.trim() && !files.length && !projectId) return;
+    if (empty || busy) return;
     setBusy(true);
     try {
       const fd = new FormData();
       fd.append('text', text);
       if (projectId) fd.append('projectId', projectId);
-      files.forEach((f) => fd.append('images', f));
-      const { data } = await api.post('/feed/posts', fd);
+      (await Promise.all(files.map((f) => shrinkImage(f)))).forEach((f) => fd.append('images', f));
+      docs.forEach((f) => fd.append('files', f));
+      const { data } = await api.post('/feed/posts', fd, UPLOAD);
       onPosted?.(data.post);
       setText('');
       setFiles([]);
+      setDocs([]);
       setProjectId('');
       setShowProjects(false);
     } catch (err) {
@@ -58,7 +79,16 @@ export default function PostComposer({ onPosted }) {
   const shared = myProjects?.find((p) => p._id === projectId);
 
   return (
-    <form className="dc-card p-3 p-md-4" onSubmit={submit}>
+    <form
+      className="dc-card p-3 p-md-4"
+      onSubmit={submit}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        addFiles([...e.dataTransfer.files]);
+      }}
+    >
       <div className="d-flex gap-3">
         <Avatar user={user} size={42} />
         <div className="flex-grow-1 min-w-0">
@@ -87,6 +117,7 @@ export default function PostComposer({ onPosted }) {
               ))}
             </div>
           )}
+          <PendingFiles files={docs} onRemove={(i) => setDocs(docs.filter((_, j) => j !== i))} />
           {shared && (
             <div className="chip chip-accent my-2">
               <i className="bi bi-folder2" aria-hidden="true" /> Sharing: {shared.title}
@@ -111,16 +142,20 @@ export default function PostComposer({ onPosted }) {
               )}
             </div>
           )}
-          <div className="d-flex align-items-center gap-1 border-top pt-2 mt-1">
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={(e) => addFiles(e.target.files)} />
-            <button type="button" className="post-action" onClick={() => fileRef.current.click()} disabled={files.length >= 4}>
+          <div className="d-flex flex-wrap align-items-center gap-2 border-top pt-3 mt-1">
+            <input ref={fileRef} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={picked} />
+            <input ref={docRef} type="file" accept={DOC_ACCEPT} multiple hidden onChange={picked} />
+            <button type="button" className="btn btn-soft btn-sm text-nowrap" onClick={() => fileRef.current.click()} disabled={files.length >= MAX_IMAGES}>
               <i className="bi bi-image" aria-hidden="true" /> Image
             </button>
-            <button type="button" className="post-action" onClick={pickProjects} aria-expanded={showProjects}>
+            <button type="button" className="btn btn-soft btn-sm text-nowrap" onClick={() => docRef.current.click()} disabled={docs.length >= MAX_DOCS}>
+              <i className="bi bi-paperclip" aria-hidden="true" /> File
+            </button>
+            <button type="button" className="btn btn-soft btn-sm text-nowrap" onClick={pickProjects} aria-expanded={showProjects}>
               <i className="bi bi-folder2-open" aria-hidden="true" /> Project
             </button>
             <span className={`small ms-auto me-2 ${text.length > MAX - 100 ? 'text-warning' : 'text-muted'}`}>{text.length > 0 && `${text.length}/${MAX}`}</span>
-            <button type="submit" className="btn btn-primary btn-sm px-3" disabled={busy || (!text.trim() && !files.length && !projectId)}>
+            <button type="submit" className="btn btn-primary btn-sm px-3" disabled={busy || empty}>
               {busy ? 'Posting…' : 'Post'}
             </button>
           </div>

@@ -34,6 +34,7 @@ const userSchema = new mongoose.Schema(
     location: { type: String, maxlength: 60, default: '' },
     availability: { type: String, enum: ['open', 'busy'], default: 'open' },
     avatar: { type: mongoose.Schema.Types.ObjectId, default: null }, // GridFS id in "images"
+    cover: { type: mongoose.Schema.Types.ObjectId, default: null }, // profile banner, same bucket
 
     followersCount: { type: Number, default: 0 },
     followingCount: { type: Number, default: 0 },

@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Modal, Button, Spinner } from 'react-bootstrap';
 import { imageUrl } from '../lib/api';
+import Img from './Img';
 import { gradientFor, initials, STATUS_LABEL } from '../lib/format';
 
 export function Avatar({ user, size = 36, ring = false, online = false, link = false }) {
-  const style = { width: size, height: size, fontSize: size * 0.38 };
-  const inner = user?.avatar ? (
-    <img src={imageUrl(user.avatar)} alt="" className={`avatar ${ring ? 'avatar-ring' : ''}`} style={style} loading="lazy" />
-  ) : (
-    <span className={`avatar ${ring ? 'avatar-ring' : ''}`} style={{ ...style, background: gradientFor(user?.username || user?.name) }} aria-hidden="true">
-      {initials(user?.name)}
+  const [broken, setBroken] = useState(null);
+  const photo = user?.avatar && broken !== user.avatar; // a photo that fails to load falls back to initials
+  const inner = (
+    <span className={`avatar ${ring ? 'avatar-ring' : ''}`} style={{ width: size, height: size, fontSize: size * 0.38, background: gradientFor(user?.username || user?.name) }} aria-hidden="true">
+      {photo ? <Img src={imageUrl(user.avatar)} onError={() => setBroken(user.avatar)} /> : initials(user?.name)}
     </span>
   );
   const wrapped = online ? <span className="presence d-inline-flex">{inner}</span> : inner;
@@ -27,9 +27,9 @@ export function Cover({ project, className = '', children }) {
   return (
     <div
       className={`cover ${project?.cover ? '' : 'cover-pattern'} ${className}`}
-      style={project?.cover ? undefined : { background: gradientFor(project?.title) }}
+      style={{ background: gradientFor(project?.title) }}
     >
-      {project?.cover ? <img src={imageUrl(project.cover)} alt="" loading="lazy" /> : <span className="position-relative px-3 text-center">{project?.title?.slice(0, 22)}</span>}
+      {project?.cover ? <Img src={imageUrl(project.cover)} /> : <span className="position-relative px-3 text-center">{project?.title?.slice(0, 22)}</span>}
       {children}
     </div>
   );

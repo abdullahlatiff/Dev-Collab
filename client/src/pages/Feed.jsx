@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import PostCard from '../components/PostCard';
 import PostComposer from '../components/PostComposer';
+import { GettingStarted, NeedsAttention } from '../components/HomePanels';
 import { UserRow, FollowButton } from '../components/UserCard';
 import { EmptyState, ErrorBox, StatusBadge } from '../components/ui';
 import useFetch from '../hooks/useFetch';
+import Reserve from '../components/Reserve';
+import { feedUrl } from '../lib/pages';
 
 const TABS = [
   ['for-you', 'For you'],
@@ -14,14 +17,35 @@ const TABS = [
   ['saved', 'Saved'],
 ];
 
+// new posts go on top, anything loaded with "Load more" stays
+const mergePosts = (shown, fresh) => {
+  const rest = shown.items.slice(fresh.items.length).filter((p) => !fresh.items.some((f) => f._id === p._id));
+  return rest.length ? { items: [...fresh.items, ...rest], nextCursor: shown.nextCursor } : fresh;
+};
+
+function RailSkeleton({ rows = 4 }) {
+  return (
+    <section className="dc-card p-3" aria-hidden="true">
+      <div className="skeleton mb-3" style={{ height: 16, width: '45%' }} />
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="mb-3">
+          <div className="skeleton mb-2" style={{ height: 12, width: '75%' }} />
+          <div className="skeleton" style={{ height: 10, width: '50%' }} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Rail() {
-  const { user } = useAuth();
+  const { user, pending } = useAuth();
   const tags = useFetch('/feed/trending-tags');
   const people = useFetch(user ? '/users/suggested' : null);
   const recs = useFetch(user ? '/browse/recommended' : null);
 
   return (
     <aside className="rail" aria-label="Suggestions">
+      {(pending || recs.loading) && <RailSkeleton />}
       {user && recs.data?.items?.length > 0 && (
         <section className="dc-card p-3">
           <h2 className="h6 d-flex align-items-center gap-2 mb-3">
@@ -41,6 +65,9 @@ function Rail() {
         </section>
       )}
 
+      {tags.loading ? (
+        <RailSkeleton rows={5} />
+      ) : (
       <section className="dc-card p-3">
         <h2 className="h6 mb-3">Trending tags</h2>
         {tags.data?.length ? (
@@ -63,6 +90,7 @@ function Rail() {
           <p className="small text-muted mb-0">No tags this week yet.</p>
         )}
       </section>
+      )}
 
       {user && people.data?.length > 0 && (
         <section className="dc-card p-3">
@@ -84,35 +112,31 @@ function Rail() {
 }
 
 export default function Feed() {
-  const { user } = useAuth();
+  const { user, pending } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'for-you';
   const tag = params.get('tag') || '';
-  const [posts, setPosts] = useState([]);
-  const [cursor, setCursor] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const url = feedUrl(tab, tag);
+  const { data, setData, loading, error, reload } = useFetch(url, [], { keep: true, merge: mergePosts });
+  const [more, setMore] = useState({ busy: false, error: null });
+  const current = useRef(url);
+  current.current = url;
 
-  const load = useCallback(
-    async (after) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const { data } = await api.get('/feed', { params: { tab, tag: tag || undefined, cursor: after || undefined } });
-        setPosts((cur) => (after ? [...cur, ...data.items] : data.items));
-        setCursor(data.nextCursor);
-      } catch (e) {
-        setError(e);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [tab, tag]
-  );
+  const posts = data?.items || [];
+  const setPosts = (change) => setData((d) => ({ ...d, items: change(d.items) }));
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const loadMore = async () => {
+    setMore({ busy: true, error: null });
+    try {
+      const { data: next } = await api.get(url, { params: { cursor: data.nextCursor } });
+      // the tab may have changed while this was loading
+      if (current.current === url)
+        setData((d) => ({ items: [...d.items, ...next.items.filter((p) => !d.items.some((x) => x._id === p._id))], nextCursor: next.nextCursor }));
+      setMore({ busy: false, error: null });
+    } catch (e) {
+      setMore({ busy: false, error: e });
+    }
+  };
 
   const setTab = (t) => {
     const next = new URLSearchParams(params);
@@ -124,10 +148,21 @@ export default function Feed() {
   return (
     <div className="with-rail">
       <div className="d-flex flex-column gap-3 min-w-0">
-        {user && <PostComposer onPosted={(p) => setPosts((cur) => [p, ...cur])} />}
+        <h1 className="visually-hidden">Home</h1>
+        {pending && (
+          <>
+            <Reserve name="attention" ready={false} />
+            <Reserve name="start" ready={false} />
+          </>
+        )}
+        {user && <NeedsAttention />}
+        {user && <GettingStarted key={user._id} />}
+        <Reserve name="composer" ready={!pending}>
+          {user && <PostComposer onPosted={(p) => setPosts((cur) => [p, ...cur])} />}
+        </Reserve>
 
         <div className="d-flex align-items-center gap-2 flex-wrap">
-          <ul className="nav nav-pills dc-tabs gap-1" role="tablist">
+          <ul className="nav nav-pills dc-tabs gap-1 flex-grow-1" role="tablist">
             {TABS.filter(([v]) => user || v === 'for-you').map(([v, label]) => (
               <li key={v} className="nav-item" role="presentation">
                 <button type="button" role="tab" aria-selected={tab === v} className={`nav-link ${tab === v ? 'active' : ''}`} onClick={() => setTab(v)}>
@@ -144,13 +179,13 @@ export default function Feed() {
           )}
         </div>
 
-        <ErrorBox error={error} onRetry={() => load()} />
+        <ErrorBox error={error} onRetry={reload} />
 
         {posts.map((p) => (
-          <PostCard key={p._id} post={p} onDeleted={(id) => setPosts((cur) => cur.filter((x) => x._id !== id))} />
+          <PostCard key={p._id} post={p} onChange={(id, change) => setPosts((cur) => cur.map((x) => (x._id === id ? change(x) : x)))} onDeleted={(id) => setPosts((cur) => cur.filter((x) => x._id !== id))} />
         ))}
 
-        {loading &&
+        {(loading || more.busy) &&
           [0, 1].map((i) => (
             <div key={i} className="dc-card p-4" aria-hidden="true">
               <div className="d-flex gap-2 mb-3">
@@ -180,8 +215,9 @@ export default function Feed() {
           />
         )}
 
-        {cursor && !loading && (
-          <button type="button" className="btn btn-soft align-self-center" onClick={() => load(cursor)}>
+        <ErrorBox error={more.error} onRetry={loadMore} />
+        {data?.nextCursor && !more.busy && !more.error && (
+          <button type="button" className="btn btn-soft align-self-center" onClick={loadMore}>
             Load more
           </button>
         )}

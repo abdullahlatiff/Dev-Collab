@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import api from '../lib/api';
+import useFetch from '../hooks/useFetch';
 import useDebounce from '../hooks/useDebounce';
 import UserCard from '../components/UserCard';
 import { EmptyState, ErrorBox, PageHeader, Pagination } from '../components/ui';
@@ -9,8 +9,7 @@ export default function People() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get('q') || '');
   const debounced = useDebounce(q, 350);
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
+  const { data, loading, updating, error, reload } = useFetch(`/users?${params.toString()}`, [], { keepPrevious: true });
   const kind = params.get('kind') || '';
   const available = params.get('available') === 'true';
   const page = Number(params.get('page')) || 1;
@@ -25,17 +24,6 @@ export default function People() {
   useEffect(() => {
     if ((params.get('q') || '') !== debounced) update({ q: debounced });
   }, [debounced]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    let live = true;
-    api
-      .get(`/users?${params.toString()}`)
-      .then((r) => live && setData(r.data))
-      .catch((e) => live && setError(e));
-    return () => {
-      live = false;
-    };
-  }, [params]);
 
   return (
     <div>
@@ -64,11 +52,19 @@ export default function People() {
           </label>
         </div>
       </div>
-      <ErrorBox error={error} />
-      {data?.items.length === 0 ? (
+      <ErrorBox error={error} onRetry={reload} />
+      {loading ? (
+        <div className="row g-3" aria-hidden="true">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="col-sm-6 col-lg-4 col-xl-3">
+              <div className="skeleton" style={{ height: 190, borderRadius: 16 }} />
+            </div>
+          ))}
+        </div>
+      ) : data?.items.length === 0 ? (
         <EmptyState icon="bi-people" title="No one found" text="Try a different skill or clear the filters." />
       ) : (
-        <div className="row g-3">
+        <div className="row g-3" style={{ opacity: updating ? 0.6 : 1, transition: 'opacity 0.15s' }}>
           {data?.items.map((p) => (
             <div key={p._id} className="col-sm-6 col-lg-4 col-xl-3">
               <UserCard person={p} />

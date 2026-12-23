@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { load, peek } from '../lib/cache';
+import Img from '../components/Img';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Modal, Button, Dropdown } from 'react-bootstrap';
-import api from '../lib/api';
+import api, { UPLOAD, chatFileUrl } from '../lib/api';
+import { DOC_ACCEPT, IMAGE_ACCEPT, attachmentProblem, isImage, shrinkImage } from '../lib/files';
 import usePolling from '../hooks/usePolling';
 import useDebounce from '../hooks/useDebounce';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Avatar, Cover, EmptyState } from '../components/ui';
-import { timeAgo } from '../lib/format';
+import ImageViewer from '../components/ImageViewer';
+import { FileLinks, PendingFiles } from '../components/Attachments';
+import { gradientFor, initials, timeAgo } from '../lib/format';
 
 const CHAT_POLL_MS = 3000;
 const LIST_POLL_MS = 8000;
+const MAX_FILES = 4;
 
 function convoName(c) {
   if (c.type === 'direct') return c.other?.name || 'Deleted user';
@@ -22,7 +28,13 @@ function ConvoIcon({ c, size = 44 }) {
   if (c.type === 'project')
     return (
       <div style={{ width: size, height: size, flexShrink: 0 }} className="rounded-3 overflow-hidden">
-        <Cover project={c.project || { title: c.title }} className="h-100 fs-6" />
+        {c.project?.cover ? (
+          <Cover project={c.project} className="h-100" />
+        ) : (
+          <span className="avatar rounded-0" style={{ width: size, height: size, background: gradientFor(c.project?.title || c.title) }} aria-hidden="true">
+            {initials(c.project?.title || c.title)}
+          </span>
+        )}
       </div>
     );
   return (
@@ -186,6 +198,25 @@ function GroupSettings({ convo, me, onHide, onChanged }) {
   );
 }
 
+// pictures show in the bubble, everything else is a download
+function MessageFiles({ chatId, files }) {
+  const [viewing, setViewing] = useState(null);
+  const pictures = files.filter(isImage).map((f) => ({ src: chatFileUrl(chatId, f.fileId), alt: f.name }));
+  return (
+    <>
+      {pictures.map((p, i) => (
+        <div key={p.src} className="chat-photo">
+          <button type="button" className="img-open" onClick={() => setViewing(i)}>
+            <Img src={p.src} alt={p.alt} />
+          </button>
+        </div>
+      ))}
+      <ImageViewer images={pictures} start={viewing} onHide={() => setViewing(null)} />
+      <FileLinks files={files.filter((f) => !isImage(f))} href={(f) => chatFileUrl(chatId, f.fileId, true)} />
+    </>
+  );
+}
+
 function ChatPane({ id, onRead, onLeft }) {
   const { user } = useAuth();
   const toast = useToast();
@@ -194,7 +225,9 @@ function ChatPane({ id, onRead, onLeft }) {
   const [readMarks, setReadMarks] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [text, setText] = useState('');
+  const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
+  const fileRef = useRef(null);
   const [settings, setSettings] = useState(false);
   const [error, setError] = useState(null);
   const listRef = useRef(null);
@@ -253,15 +286,34 @@ function ChatPane({ id, onRead, onLeft }) {
     requestAnimationFrame(() => (el.scrollTop = el.scrollHeight - before));
   };
 
+  const addFiles = (list) => {
+    const ok = [];
+    for (const f of list) {
+      const problem = attachmentProblem(f);
+      if (problem) toast(problem, 'error');
+      else ok.push(f);
+    }
+    if (files.length + ok.length > MAX_FILES) toast(`Up to ${MAX_FILES} files per message`, 'error');
+    setFiles([...files, ...ok].slice(0, MAX_FILES));
+  };
+
   const send = async (e) => {
     e.preventDefault();
     const body = text.trim();
-    if (!body || sending) return;
+    if ((!body && !files.length) || sending) return;
     setSending(true);
     setText('');
     try {
-      const { data } = await api.post(`/chat/conversations/${id}/messages`, { text: body });
-      setMessages((cur) => [...cur, data.message]);
+      let payload = { text: body };
+      if (files.length) {
+        payload = new FormData();
+        payload.append('text', body);
+        (await Promise.all(files.map((f) => shrinkImage(f)))).forEach((f) => payload.append('files', f));
+      }
+      const { data } = await api.post(`/chat/conversations/${id}/messages`, payload, files.length ? UPLOAD : undefined);
+      setFiles([]);
+      // the poll may have picked it up already
+      setMessages((cur) => (cur.some((m) => m._id === data.message._id) ? cur : [...cur, data.message]));
       lastId.current = data.message._id;
       stickToBottom.current = true;
       scrollDown();
@@ -350,6 +402,7 @@ function ChatPane({ id, onRead, onLeft }) {
               {gap && <div className="small text-muted text-center my-2">{new Date(m.createdAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div>}
               {showName && <div className="small text-muted ms-2 mb-1">{m.sender.name}</div>}
               <div className={`bubble ${mine ? 'mine' : 'theirs'}`} title={new Date(m.createdAt).toLocaleString()}>
+                {m.files?.length > 0 && <MessageFiles chatId={id} files={m.files} />}
                 {m.text}
               </div>
             </div>
@@ -358,7 +411,26 @@ function ChatPane({ id, onRead, onLeft }) {
         {lastMine && seen && convo.type === 'direct' && <div className="small text-muted text-end">Seen</div>}
       </div>
 
+      {files.length > 0 && (
+        <div className="px-3 border-top">
+          <PendingFiles files={files} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
+        </div>
+      )}
       <form className="d-flex gap-2 p-3 border-top" onSubmit={send}>
+        <input
+          ref={fileRef}
+          type="file"
+          accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
+          multiple
+          hidden
+          onChange={(e) => {
+            addFiles([...e.target.files]);
+            e.target.value = '';
+          }}
+        />
+        <button type="button" className="btn btn-soft btn-icon flex-shrink-0" onClick={() => fileRef.current.click()} disabled={sending || files.length >= MAX_FILES} aria-label="Attach files" title="Attach files">
+          <i className="bi bi-paperclip" aria-hidden="true" />
+        </button>
         <label htmlFor="msg" className="visually-hidden">
           Message
         </label>
@@ -371,11 +443,12 @@ function ChatPane({ id, onRead, onLeft }) {
           value={text}
           maxLength={4000}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => e.clipboardData.files.length && addFiles([...e.clipboardData.files])}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) send(e);
           }}
         />
-        <button type="submit" className="btn btn-primary btn-icon flex-shrink-0" disabled={!text.trim() || sending} aria-label="Send message">
+        <button type="submit" className="btn btn-primary btn-icon flex-shrink-0" disabled={(!text.trim() && !files.length) || sending} aria-label="Send message">
           <i className="bi bi-send-fill" aria-hidden="true" />
         </button>
       </form>
@@ -388,12 +461,12 @@ export default function Messages() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { refreshBadges } = useAuth();
-  const [list, setList] = useState(null);
+  const [list, setList] = useState(() => peek('/chat/conversations')?.items || null);
   const [filter, setFilter] = useState('');
   const [newChat, setNewChat] = useState(false);
 
   const loadList = useCallback(async () => {
-    const { data } = await api.get('/chat/conversations');
+    const data = await load('/chat/conversations');
     setList(data.items);
   }, []);
   usePolling(loadList, LIST_POLL_MS);

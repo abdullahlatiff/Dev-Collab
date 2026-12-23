@@ -23,14 +23,14 @@ export const TASK_LABEL = { todo: 'To do', 'in-progress': 'In progress', review:
 
 // stable colours from a string, used for avatars and project covers without an image
 const PALETTE = [
-  ['#4f8cff', '#7c5cff'],
-  ['#06b6d4', '#3b82f6'],
-  ['#8b5cf6', '#ec4899'],
-  ['#10b981', '#06b6d4'],
-  ['#f59e0b', '#ef4444'],
-  ['#6366f1', '#22d3ee'],
-  ['#ec4899', '#f97316'],
-  ['#14b8a6', '#6366f1'],
+  ['#3b64a8', '#4b3f8f'],
+  ['#1f7a72', '#1d4f6e'],
+  ['#b5482a', '#7a2c46'],
+  ['#6d4fa8', '#8a3a78'],
+  ['#93641d', '#8a3b22'],
+  ['#3a7a4c', '#1f5f63'],
+  ['#a0416a', '#6a3a86'],
+  ['#4d6080', '#35506a'],
 ];
 export function gradientFor(text = '') {
   let h = 0;

@@ -1,12 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import Img from '../components/Img';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Dropdown } from 'react-bootstrap';
-import api from '../lib/api';
+import api, { imageUrl } from '../lib/api';
+import { IMAGE_ACCEPT } from '../lib/files';
 import useFetch from '../hooks/useFetch';
+import useProfileImage from '../hooks/useProfileImage';
 import { useAuth } from '../context/AuthContext';
 import ProjectCard from '../components/ProjectCard';
 import PostCard from '../components/PostCard';
 import ReportModal from '../components/ReportModal';
+import ImageViewer from '../components/ImageViewer';
 import { FollowButton } from '../components/UserCard';
 import { Avatar, EmptyState, Loader } from '../components/ui';
 import { gradientFor } from '../lib/format';
@@ -14,13 +18,18 @@ import { gradientFor } from '../lib/format';
 const LINK_ICONS = { github: 'bi-github', linkedin: 'bi-linkedin', website: 'bi-globe', twitter: 'bi-twitter-x' };
 
 function Posts({ username }) {
-  const { data, loading } = useFetch(`/feed?author=${username}`);
+  const { data, setData, loading } = useFetch(`/feed?author=${username}`, [], { keep: true });
   if (loading) return <Loader />;
   if (!data?.items.length) return <EmptyState icon="bi-chat-square-text" title="No posts yet" />;
   return (
     <div className="d-flex flex-column gap-3" style={{ maxWidth: 720 }}>
       {data.items.map((p) => (
-        <PostCard key={p._id} post={p} />
+        <PostCard
+          key={p._id}
+          post={p}
+          onChange={(id, change) => setData((d) => ({ ...d, items: d.items.map((x) => (x._id === id ? change(x) : x)) }))}
+          onDeleted={(id) => setData((d) => ({ ...d, items: d.items.filter((x) => x._id !== id) }))}
+        />
       ))}
     </div>
   );
@@ -33,6 +42,9 @@ export default function Profile() {
   const { data, loading, error, setData } = useFetch(`/users/${username}`);
   const [tab, setTab] = useState('projects');
   const [report, setReport] = useState(false);
+  const [viewing, setViewing] = useState(null); // 'avatar' or 'cover'
+  const pickers = { avatar: useRef(null), cover: useRef(null) };
+  const photo = useProfileImage((u) => setData((d) => ({ ...d, user: { ...d.user, avatar: u.avatar, cover: u.cover }, completeness: u.completeness })));
 
   if (loading) return <Loader />;
   if (error) return <EmptyState icon="bi-person-x" title="User not found" />;
@@ -48,10 +60,55 @@ export default function Profile() {
   return (
     <div className="d-flex flex-column gap-4">
       <section className="dc-card overflow-hidden">
-        <div style={{ height: 140, background: gradientFor(user.username), opacity: 0.85 }} />
+        <div className="profile-cover" style={{ background: gradientFor(user.username) }}>
+          {user.cover && (
+            <button type="button" className="open-cover" onClick={() => setViewing('cover')} aria-label={`View ${user.name}'s cover`}>
+              <Img src={imageUrl(user.cover)} />
+            </button>
+          )}
+          {isMe && (
+            <div className="tools">
+              <button type="button" className="btn btn-sm on-image" onClick={() => pickers.cover.current.click()} disabled={!!photo.busy}>
+                <i className="bi bi-image me-1" aria-hidden="true" /> {photo.busy === 'cover' ? 'Saving…' : user.cover ? 'Change cover' : 'Add cover'}
+              </button>
+              {user.cover && (
+                <button type="button" className="btn btn-sm on-image" onClick={() => photo.remove('cover')} disabled={!!photo.busy} aria-label="Remove cover">
+                  <i className="bi bi-trash" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {isMe &&
+          ['avatar', 'cover'].map((kind) => (
+            <input
+              key={kind}
+              ref={pickers[kind]}
+              type="file"
+              accept={IMAGE_ACCEPT}
+              hidden
+              onChange={(e) => {
+                photo.upload(kind, e.target.files[0]);
+                e.target.value = ''; // lets the same file be picked again
+              }}
+            />
+          ))}
         <div className="px-3 px-md-4 pb-4">
-          <div className="d-flex flex-wrap align-items-end gap-3" style={{ marginTop: -48 }}>
-            <Avatar user={user} size={104} ring />
+          <div className="position-relative d-flex flex-wrap align-items-end gap-3" style={{ marginTop: -48 }}>
+            <div className="profile-photo">
+              {user.avatar ? (
+                <button type="button" className="open-photo" onClick={() => setViewing('avatar')} aria-label={`View ${user.name}'s photo`}>
+                  <Avatar user={user} size={104} ring />
+                </button>
+              ) : (
+                <Avatar user={user} size={104} ring />
+              )}
+              {isMe && (
+                <button type="button" className="btn btn-icon on-image change-photo" onClick={() => pickers.avatar.current.click()} disabled={!!photo.busy} aria-label="Change photo" title="Change photo">
+                  <i className={`bi ${photo.busy === 'avatar' ? 'bi-hourglass-split' : 'bi-camera'}`} aria-hidden="true" />
+                </button>
+              )}
+            </div>
             <div className="ms-auto d-flex gap-2 mb-1">
               {isMe ? (
                 <Link to="/settings" className="btn btn-soft">
@@ -121,6 +178,8 @@ export default function Profile() {
           </div>
         </div>
       </section>
+
+      <ImageViewer images={[{ src: imageUrl(user[viewing || 'avatar']), alt: viewing === 'cover' ? `${user.name}'s cover` : `${user.name}'s photo` }]} start={viewing ? 0 : null} onHide={() => setViewing(null)} />
 
       {isMe && completeness?.percent < 100 && (
         <section className="dc-card p-3 p-md-4 d-flex flex-wrap gap-3 align-items-center">
